@@ -102,7 +102,6 @@ folly_add_library(
     folly_string
   EXPORTED_DEPS
     ${GLOG_LIBRARIES}
-    Boost::headers
     folly_benchmark_util
     folly_functional_invoke
     folly_lang_hint
@@ -228,7 +227,6 @@ folly_add_library(
     folly_memory_allocator
   EXPORTED_DEPS
     ${GLOG_LIBRARIES}
-    Boost::headers
     folly_constexpr_math
     folly_detail_iterators
     folly_likely
@@ -248,7 +246,6 @@ folly_add_library(
   EXPORTED_DEPS
     folly_lang_checked_math
     folly_portability
-    folly_portability_constexpr
 )
 
 folly_add_library(
@@ -257,7 +254,6 @@ folly_add_library(
   EXPORTED_DEPS
     fmt::fmt
     folly_detail_static_singleton_manager
-    folly_format
     folly_function
     folly_shared_mutex
 )
@@ -315,6 +311,7 @@ folly_add_library(
   HEADERS Demangle.h
   DEPS
     folly_c_portability
+    folly_ext_iberty
     folly_functional_invoke
     folly_lang_c_string
     folly_utility
@@ -342,7 +339,6 @@ folly_add_library(
     json.h
   DEPS
     ${GLOG_LIBRARIES}
-    Boost::headers
     folly_utility
   EXPORTED_DEPS
     folly_c_portability
@@ -363,7 +359,6 @@ folly_add_library(
     folly_likely
     folly_optional
     folly_portability
-    folly_portability_constexpr
     folly_range
     folly_string
     folly_traits
@@ -532,7 +527,6 @@ folly_add_library(
     folly_lang_exception
     folly_lang_ordering
     folly_portability
-    folly_portability_constexpr
     folly_range
     folly_utility
 )
@@ -818,7 +812,6 @@ folly_add_library(
     folly_likely
     folly_portability
     folly_portability_config
-    folly_portability_constexpr
     folly_portability_malloc
     folly_traits
     folly_utility
@@ -903,7 +896,6 @@ folly_add_library(
     MacAddress.h
     SocketAddress.h
   DEPS
-    Boost::headers
     fmt::fmt
     folly_detail_ip_address_source
     folly_exception
@@ -985,7 +977,7 @@ folly_add_library(
   NAME padded
   HEADERS Padded.h
   EXPORTED_DEPS
-    Boost::headers
+    folly_detail_iterators
     folly_functional_invoke
     folly_portability
     folly_portability_sys_types
@@ -1072,7 +1064,6 @@ folly_add_library(
     folly_lang_exception
     folly_likely
     folly_portability
-    folly_portability_constexpr
     folly_traits
 )
 
@@ -1234,7 +1225,6 @@ if (NOT WIN32)
     SRCS Subprocess.cpp
     HEADERS Subprocess.h
     DEPS
-      Boost::headers
       folly_conv
       folly_lang_assume
       folly_logging_logging
@@ -1252,7 +1242,7 @@ if (NOT WIN32)
       folly_system_libc
       folly_system_shell
     EXPORTED_DEPS
-      Boost::headers
+      folly_container_sorted_vector_types
       folly_exception
       folly_file
       folly_file_util
@@ -1330,7 +1320,6 @@ folly_add_library(
   NAME timeout_queue
   SRCS TimeoutQueue.cpp
   HEADERS TimeoutQueue.h
-  EXPORTED_DEPS Boost::headers
 )
 
 folly_add_library(
@@ -1399,18 +1388,14 @@ set_property(GLOBAL APPEND PROPERTY FOLLY_MONOLITHIC_EXTERNAL_DEPS Boost::regex)
 folly_add_library(
   NAME utf8_string
   HEADERS UTF8String.h
-  EXPORTED_DEPS
-    Boost::regex
-    folly_range
+  EXPORTED_DEPS Boost::regex
 )
 set_property(GLOBAL APPEND PROPERTY FOLLY_MONOLITHIC_EXTERNAL_DEPS Boost::regex)
 
 folly_add_library(
   NAME utf8_string_icu
   HEADERS UTF8String.h
-  DEPS
-    Boost::headers
-    folly_range
+  EXPORTED_DEPS Boost::headers
 )
 
 folly_add_library(

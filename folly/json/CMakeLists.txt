@@ -31,10 +31,8 @@ folly_add_library(
     folly_hash_hash
     folly_lang_assume
     folly_lang_bits
-    folly_portability_constexpr
     folly_unicode
   EXPORTED_DEPS
-    Boost::headers
     folly_c_portability
     folly_container_access
     folly_container_f14_hash
@@ -64,9 +62,9 @@ folly_add_library(
     ${GLOG_LIBRARIES}
     folly_optional
   EXPORTED_DEPS
-    Boost::headers
     folly_c_portability
     folly_conv
+    folly_functional_traits
     folly_json
     folly_json_dynamic
     folly_scope_guard

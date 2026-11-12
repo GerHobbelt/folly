@@ -59,6 +59,7 @@ class hazptr_holder {
 
   template <uint8_t M, template <typename> class A>
   friend class hazptr_local;
+  friend hazptr_holder<Atom> make_hazard_pointer<Atom>();
   friend hazptr_holder<Atom> make_hazard_pointer<Atom>(hazptr_domain<Atom>&);
   template <uint8_t M, template <typename> class A>
   friend hazptr_array<M, A> make_hazard_pointer_array();
@@ -85,15 +86,14 @@ class hazptr_holder {
   FOLLY_ALWAYS_INLINE ~hazptr_holder() {
     if (FOLLY_LIKELY(hprec_ != nullptr)) {
       hprec_->reset_hazptr();
-      auto domain = hprec_->domain();
 #if FOLLY_HAZPTR_THR_LOCAL
-      if (FOLLY_LIKELY(domain->is_default_domain())) {
+      if (FOLLY_LIKELY(hprec_->domain_is_default_domain())) {
         if (FOLLY_LIKELY(hazptr_tc_tls<Atom>().try_put(hprec_))) {
           return;
         }
       }
 #endif
-      domain->release_hprec(hprec_);
+      hprec_->domain()->release_hprec(hprec_);
     }
   }
 
@@ -190,6 +190,19 @@ class hazptr_holder {
  *  Free function make_hazard_pointer constructs nonempty holder
  */
 template <template <typename> class Atom>
+FOLLY_ALWAYS_INLINE hazptr_holder<Atom> make_hazard_pointer() {
+#if FOLLY_HAZPTR_THR_LOCAL
+  //  The domain is known to be the default domain, so, unlike the overload
+  //  taking a domain, there is no need to load is_default_domain.
+  auto hprec = hazptr_tc_tls<Atom>().try_get();
+  if (FOLLY_LIKELY(hprec != nullptr)) {
+    return hazptr_holder<Atom>(hprec);
+  }
+#endif
+  return make_hazard_pointer<Atom>(default_hazptr_domain<Atom>());
+}
+
+template <template <typename> class Atom>
 FOLLY_ALWAYS_INLINE hazptr_holder<Atom> make_hazard_pointer(
     hazptr_domain<Atom>& domain) {
 #if FOLLY_HAZPTR_THR_LOCAL
@@ -252,6 +265,40 @@ class hazptr_array {
   /** Private constructor used by make_hazard_pointer_array */
   FOLLY_ALWAYS_INLINE explicit hazptr_array(std::nullptr_t) noexcept {}
 
+  /** Releases the owned hazard pointers. Precondition: nonempty. The holders
+      remain alive but their owned hazptr_rec pointers are left unspecified;
+      the caller must either overwrite them or end the lifetime of *this. */
+  FOLLY_ALWAYS_INLINE void release_all() noexcept {
+    DCHECK(!empty_);
+    auto h = reinterpret_cast<hazptr_holder<Atom>*>(&raw_);
+#if FOLLY_HAZPTR_THR_LOCAL
+    auto& tc = hazptr_tc_tls<Atom>();
+    auto count = tc.count();
+    auto cap = hazptr_tc<Atom>::min_capacity();
+    if (FOLLY_UNLIKELY((M + count) > cap)) {
+      tc.evict((M + count) - cap);
+      count = cap - M;
+    }
+    /* The stores through the hazptr_rec pointers may, as far as the compiler
+       can tell, alias both the thread cache entries and the owned hazptr_rec
+       pointers, so without hoisting the entry base and holding each hazptr_rec
+       pointer in a local they are reloaded on every iteration. */
+    auto* entries = &tc[count];
+    for (uint8_t i = 0; i < M; ++i) {
+      auto* rec = h[i].hprec();
+      DCHECK(rec);
+      DCHECK(rec->domain_is_default_domain());
+      rec->reset_hazptr();
+      entries[i].fill(rec);
+    }
+    tc.set_count(count + M);
+#else
+    for (uint8_t i = 0; i < M; ++i) {
+      h[i] = hazptr_holder<Atom>();
+    }
+#endif
+  }
+
  public:
   /** Default empty constructor */
   FOLLY_ALWAYS_INLINE hazptr_array() noexcept {
@@ -282,33 +329,23 @@ class hazptr_array {
     if (empty_) {
       return;
     }
-    auto h = reinterpret_cast<hazptr_holder<Atom>*>(&raw_);
-#if FOLLY_HAZPTR_THR_LOCAL
-    auto& tc = hazptr_tc_tls<Atom>();
-    auto count = tc.count();
-    auto cap = hazptr_tc<Atom>::min_capacity();
-    if (FOLLY_UNLIKELY((M + count) > cap)) {
-      tc.evict((M + count) - cap);
-      count = cap - M;
-    }
-    for (uint8_t i = 0; i < M; ++i) {
-      h[i].reset_protection();
-      tc[count + i].fill(h[i].hprec());
-      h[i].set_hprec(nullptr);
-    }
-    tc.set_count(count + M);
-#else
-    for (uint8_t i = 0; i < M; ++i) {
-      h[i].~hazptr_holder();
-    }
-#endif
+    release_all();
   }
 
   /** Move operator */
   FOLLY_ALWAYS_INLINE hazptr_array& operator=(hazptr_array&& other) noexcept {
+    /* Self-move is a no-op. */
+    if (FOLLY_UNLIKELY(this == &other)) {
+      return *this;
+    }
+    if (!empty_) {
+      release_all();
+    }
     auto h = reinterpret_cast<hazptr_holder<Atom>*>(&raw_);
+    auto hother = reinterpret_cast<hazptr_holder<Atom>*>(&other.raw_);
     for (uint8_t i = 0; i < M; ++i) {
-      h[i] = std::move(other[i]);
+      h[i].set_hprec(hother[i].hprec());
+      hother[i].set_hprec(nullptr);
     }
     empty_ = other.empty_;
     other.empty_ = true;

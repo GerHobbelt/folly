@@ -1209,6 +1209,11 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     ChecksumTest.cpp
     TEST
+    hash_checksum_vpclmul_test
+    WINDOWS_DISABLED
+    SOURCES
+    ChecksumVpclmulTest.cpp
+    TEST
     hash_farm_hash_test
     SOURCES
     FarmHashTest.cpp
@@ -1480,10 +1485,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SocketFileDescriptorMapTest.cpp
     DIRECTORY
     portability/test/
-    TEST
-    portability_constexpr_test
-    SOURCES
-    ConstexprTest.cpp
     TEST
     portability_filesystem_test
     SOURCES
@@ -1993,10 +1994,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     StringTest.cpp
     BENCHMARK
-    string_to_float_benchmark
-    SOURCES
-    StringToFloatBenchmark.cpp
-    BENCHMARK
     synchronized_benchmark
     WINDOWS_DISABLED
     SOURCES
@@ -2199,6 +2196,17 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
       fmt_utility_test
       SOURCES
       FmtUtilityTest.cpp
+    )
+  endif ()
+
+  if (FOLLY_HAVE_FAST_FLOAT)
+    folly_define_tests(
+      DIRECTORY
+      test/
+      BENCHMARK
+      string_to_float_benchmark
+      SOURCES
+      StringToFloatBenchmark.cpp
     )
   endif ()
 

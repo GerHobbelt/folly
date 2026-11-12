@@ -580,13 +580,13 @@ fb_dirsync_cpp_unittest(
     srcs = ["FBStringTest.cpp"],
     allocator = "jemalloc",
     deps = [
-        "fbsource//third-party/boost:boost_algorithm",  # @manual
         "fbsource//third-party/glog:glog",
         ":test_utils",
         "//folly:conv",
         "//folly:fbstring",
         "//folly:portability",
         "//folly:random",
+        "//folly:string",
         "//folly:utility",
         "//folly/container:irange",
         "//folly/memory:uninitialized_memory_hacks",
@@ -1196,6 +1196,19 @@ fb_dirsync_cpp_unittest(
 )
 
 fb_dirsync_cpp_unittest(
+    name = "portability_disable_avx512_override_test",
+    srcs = ["PortabilityDisableAvx512OverrideTest.cpp"],
+    preprocessor_flags = [
+        "-DDISABLE_AVX512",
+        "-DFOLLY_DISABLE_AVX512=0",
+    ],
+    deps = [
+        "//folly:portability",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
     name = "preprocessor_test",
     srcs = ["PreprocessorTest.cpp"],
     deps = [
@@ -1271,8 +1284,6 @@ fb_dirsync_cpp_unittest(
         ],
     }),
     deps = [
-        "fbsource//third-party/boost:boost_algorithm",  # @manual
-        "fbsource//third-party/boost:boost_range",  # @manual
         "fbsource//third-party/range-v3:range-v3",
         "//folly:memory",
         "//folly:range",
@@ -1316,6 +1327,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gflags",
         "//folly/portability:gtest",
         "//folly/synchronization:rw_spin_lock",
+        "//folly/system:hardware_concurrency",
     ],
 )
 
@@ -1513,7 +1525,6 @@ fb_dirsync_cpp_unittest(
         ":subprocess_test_parent_death_helper",
     ],
     deps = [
-        "fbsource//third-party/boost:boost_container",  # @manual
         "fbsource//third-party/fmt:fmt",
         "fbsource//third-party/glog:glog",
         ":subprocess_test_parent_death_helper",  # @manual
@@ -1833,7 +1844,6 @@ fb_dirsync_cpp_unittest(
     name = "uri_test",
     srcs = ["UriTest.cpp"],
     deps = [
-        "fbsource//third-party/boost:boost_algorithm",  # @manual
         "fbsource//third-party/glog:glog",
         "//folly:uri",
         "//folly/portability:gtest",
@@ -1845,7 +1855,6 @@ fb_dirsync_cpp_unittest(
     srcs = ["UTF8StringTest.cpp"],
     deps = [
         ":test_utils",
-        "//folly:range",
         "//folly:utf8_string",
         "//folly/portability:gtest",
     ],

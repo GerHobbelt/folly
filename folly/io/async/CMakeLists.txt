@@ -126,7 +126,9 @@ folly_add_library(
     folly_portability_unistd
     folly_small_vector
     folly_string
-  EXPORTED_DEPS folly_io_async_async_base_class
+  EXPORTED_DEPS
+    folly_ext_aio
+    folly_io_async_async_base_class
 )
 
 folly_add_library(
@@ -195,7 +197,6 @@ folly_add_library(
   SRCS AsyncSocket.cpp
   HEADERS AsyncSocket.h
   DEPS
-    Boost::headers
     fmt::fmt
     folly_exception
     folly_io_async_io_uring_backend
@@ -335,7 +336,6 @@ folly_add_library(
   SRCS AsyncUDPSocket.cpp
   HEADERS AsyncUDPSocket.h
   DEPS
-    Boost::headers
     folly_likely
     folly_portability_fcntl
     folly_portability_sockets
@@ -664,6 +664,7 @@ folly_add_library(
 folly_add_library(
   NAME liburing
   HEADERS Liburing.h
+  EXPORTED_DEPS folly_ext_uring
 )
 
 folly_add_library(

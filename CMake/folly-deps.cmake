@@ -97,6 +97,42 @@ list(APPEND FOLLY_INCLUDE_DIRECTORIES ${Boost_INCLUDE_DIRS})
 
 find_package(FastFloat MODULE)
 if (NOT FASTFLOAT_FOUND)
+  # Conv.h checks the same macros. Conv.cpp calls the long double overload
+  # only where __cpp_lib_to_chars promises it; libc++ has none.
+  check_cxx_source_compiles(
+    "
+    #include <charconv>
+    #if defined(__cpp_lib_to_chars)
+    #define LONG_DOUBLE 1
+    #elif _LIBCPP_VERSION >= 200000 && _LIBCPP_AVAILABILITY_HAS_FROM_CHARS_FLOATING_POINT
+    #define LONG_DOUBLE 0
+    #else
+    #error no floating-point std::from_chars
+    #endif
+    int main() {
+      const char s[] = \"1.5\";
+      float f = 0;
+      double d = 0;
+      auto general = std::chars_format::general;
+      int failures = 0;
+      failures += std::from_chars(s, s + 3, f, general).ec != std::errc();
+      failures += std::from_chars(s, s + 3, d, general).ec != std::errc();
+    #if LONG_DOUBLE
+      long double ld = 0;
+      failures += std::from_chars(s, s + 3, ld, general).ec != std::errc();
+    #endif
+      return failures;
+    }"
+    FOLLY_HAVE_FLOAT_FROM_CHARS)
+endif ()
+set(FOLLY_HAVE_FAST_FLOAT ON)
+if (FASTFLOAT_FOUND)
+  list(APPEND FOLLY_INCLUDE_DIRECTORIES ${FASTFLOAT_INCLUDE_DIR})
+elseif (FOLLY_HAVE_FLOAT_FROM_CHARS)
+  set(FOLLY_HAVE_FAST_FLOAT OFF)
+  message(STATUS "fast_float not found, parsing floating-point numbers with "
+                 "std::from_chars, which is several times slower")
+else ()
   # fast_float asks for cmake_minimum_required 3.9, which is deprecated and
   # leaves CMP0077 OLD, so its option() calls would clear the two settings
   # below. 3.13 is where that policy arrived.
@@ -106,15 +142,14 @@ if (NOT FASTFLOAT_FOUND)
   folly_fetch_from_manifest(FastFloat fast_float)
   unset(CMAKE_POLICY_VERSION_MINIMUM)
   # Header-only, and Conv.cpp selects it with __has_include, so only the
-  # include directory matters. The std::from_chars fallback parses into
-  # long double, which libc++ has no overload for.
+  # include directory matters.
   FetchContent_GetProperties(FastFloat SOURCE_DIR folly_fast_float_source_dir)
   if (NOT folly_fast_float_source_dir)
     message(FATAL_ERROR "fast_float was fetched but not populated")
   endif ()
-  set(FASTFLOAT_INCLUDE_DIR "${folly_fast_float_source_dir}/include")
+  list(APPEND FOLLY_INCLUDE_DIRECTORIES
+       "${folly_fast_float_source_dir}/include")
 endif ()
-list(APPEND FOLLY_INCLUDE_DIRECTORIES ${FASTFLOAT_INCLUDE_DIR})
 
 # gflags is optional: without it, folly/portability/GFlags.h defines folly's
 # flags as plain variables. The tests and benchmarks use gflags directly, so
@@ -481,19 +516,21 @@ endif ()
 folly_add_external_library(snappy LIBRARIES ${SNAPPY_LIBRARY})
 
 find_package(Libiberty)
-list(APPEND FOLLY_LINK_LIBRARIES ${LIBIBERTY_LIBRARIES})
+folly_add_external_library(iberty LIBRARIES ${LIBIBERTY_LIBRARIES})
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBIBERTY_INCLUDE_DIRS})
 
 find_package(LibAIO)
-list(APPEND FOLLY_LINK_LIBRARIES ${LIBAIO_LIBRARIES})
+folly_add_external_library(aio LIBRARIES ${LIBAIO_LIBRARIES})
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBAIO_INCLUDE_DIRS})
 
 find_package(LibUring)
-list(APPEND FOLLY_LINK_LIBRARIES ${LIBURING_LIBRARIES})
+folly_add_external_library(uring LIBRARIES ${LIBURING_LIBRARIES})
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBURING_INCLUDE_DIRS})
 
 find_package(Libsodium)
-list(APPEND FOLLY_LINK_LIBRARIES ${LIBSODIUM_LIBRARIES})
+# LtHash's templates call into libsodium.
+folly_add_external_library(sodium MONOLITH_PUBLIC
+                           LIBRARIES ${LIBSODIUM_LIBRARIES})
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBSODIUM_INCLUDE_DIRS})
 
 list(APPEND FOLLY_LINK_LIBRARIES ${CMAKE_DL_LIBS})
@@ -508,13 +545,10 @@ if (PYTHON_EXTENSIONS)
 endif ()
 
 find_package(LibUnwind)
-list(APPEND FOLLY_LINK_LIBRARIES ${LIBUNWIND_LIBRARIES})
+folly_add_external_library(unwind LIBRARIES ${LIBUNWIND_LIBRARIES})
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBUNWIND_INCLUDE_DIRS})
 if (LIBUNWIND_FOUND)
   set(FOLLY_HAVE_LIBUNWIND ON)
-endif ()
-if (CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
-  list(APPEND FOLLY_LINK_LIBRARIES "execinfo")
 endif ()
 
 cmake_push_check_state()
@@ -525,6 +559,12 @@ cmake_pop_check_state()
 set(FOLLY_USE_SYMBOLIZER OFF)
 check_include_file_cxx(elf.h FOLLY_HAVE_ELF)
 find_package(Backtrace)
+# backtrace() is in libc on glibc and macOS.
+set(folly_backtrace_libraries ${Backtrace_LIBRARIES})
+if (CMAKE_SYSTEM_NAME MATCHES "FreeBSD")
+  list(APPEND folly_backtrace_libraries execinfo)
+endif ()
+folly_add_external_library(backtrace LIBRARIES ${folly_backtrace_libraries})
 
 set(FOLLY_HAVE_BACKTRACE ${Backtrace_FOUND})
 # folly reads DWARF itself and needs no library for it, only ELF. It has not

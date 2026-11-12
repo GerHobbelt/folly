@@ -41,14 +41,6 @@ folly_add_library(
 )
 
 folly_add_library(
-  NAME constexpr
-  HEADERS Constexpr.h
-  EXPORTED_DEPS
-    folly_c_portability
-    folly_portability
-)
-
-folly_add_library(
   NAME dirent
   SRCS Dirent.cpp
   HEADERS Dirent.h
@@ -124,7 +116,9 @@ folly_add_library(
 folly_add_library(
   NAME libunwind
   HEADERS Libunwind.h
-  EXPORTED_DEPS folly_portability_provide_libunwind
+  EXPORTED_DEPS
+    folly_ext_unwind
+    folly_portability_provide_libunwind
 )
 
 folly_add_library(
