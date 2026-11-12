@@ -474,7 +474,7 @@ void AsyncSocket::SendMsgParamsCallback::getAncillaryData(
     sofFlags = sofFlags | folly::netops::SOF_TIMESTAMPING_TX_SCHED;
   }
 
-  msghdr msg;
+  msghdr msg{};
   msg.msg_control = data;
   msg.msg_controllen = ancillaryDataSize;
   struct cmsghdr* cmsg = CMSG_FIRSTHDR(&msg);
@@ -764,6 +764,7 @@ AsyncSocket::AsyncSocket(AsyncSocket* oldAsyncSocket)
           oldAsyncSocket->maybeConnectionEstablishTime_),
       tfoInfo_(std::move(oldAsyncSocket->tfoInfo_)),
       byteEventHelper_(std::move(oldAsyncSocket->byteEventHelper_)),
+      ipv6FlowLabel_(oldAsyncSocket->ipv6FlowLabel_),
       observerContainer_(this, std::move(oldAsyncSocket->observerContainer_)) {
   // delay detaching network socket until observers moved to prevent spurious
   // detachFd and close notifications
@@ -1017,11 +1018,15 @@ void AsyncSocket::connect(
 
   addr_ = address;
 
-  // Make sure we're in the uninitialized state
-  if (state_ != StateEnum::UNINIT) {
+  auto closeBoundFd = [&] {
     if (auto* fd = std::get_if<NetworkSocket>(&bindOptions)) {
       netops_->close(*fd);
     }
+  };
+
+  // Make sure we're in the uninitialized state
+  if (state_ != StateEnum::UNINIT) {
+    closeBoundFd();
     return invalidState(callback);
   }
 
@@ -1035,10 +1040,17 @@ void AsyncSocket::connect(
   connectCallback_ = callback;
   invokeConnectAttempt();
 
-  sockaddr_storage addrStorage;
+  sockaddr_storage addrStorage{};
   auto saddr = reinterpret_cast<sockaddr*>(&addrStorage);
 
   try {
+    if (ipv6FlowLabel_ != 0 &&
+        (address.getFamily() != AF_INET6 || address.isIPv4Mapped())) {
+      closeBoundFd();
+      throw AsyncSocketException(
+          AsyncSocketException::BAD_ARGS,
+          withAddr("IPv6 flow label requires a native IPv6 destination"));
+    }
     if (auto* boundFd = std::get_if<NetworkSocket>(&bindOptions)) {
       struct sockaddr_storage peerAddr{};
       socklen_t peerLen = sizeof(peerAddr);
@@ -1046,7 +1058,7 @@ void AsyncSocket::connect(
               *boundFd,
               reinterpret_cast<struct sockaddr*>(&peerAddr),
               &peerLen) == 0) {
-        netops_->close(*boundFd);
+        closeBoundFd();
         throw AsyncSocketException(
             AsyncSocketException::INVALID_STATE,
             withAddr("boundFd is already connected"));
@@ -1195,7 +1207,7 @@ void AsyncSocket::connect(
     }
 
     // Perform the connect()
-    address.getAddress(&addrStorage);
+    auto addrLen = getConnectAddress(addrStorage);
 
     assert(eventBase_ != nullptr);
     if (useIoUring_ && !iouSendHandle_) {
@@ -1207,7 +1219,7 @@ void AsyncSocket::connect(
       state_ = StateEnum::FAST_OPEN;
       tfoInfo_.attempted = true;
     } else {
-      if (socketConnect(saddr, addr_.getActualSize()) < 0) {
+      if (socketConnect(saddr, addrLen) < 0) {
         return;
       }
     }
@@ -1247,6 +1259,30 @@ void AsyncSocket::connect(
     }
   }
   invokeConnectSuccess();
+}
+
+void AsyncSocket::setIPv6FlowLabel(uint32_t flowLabel) {
+  if (state_ != StateEnum::UNINIT) {
+    throw AsyncSocketException(
+        AsyncSocketException::INVALID_STATE,
+        "IPv6 flow label must be set before connect");
+  }
+  if (flowLabel > 0xfffff) {
+    throw AsyncSocketException(
+        AsyncSocketException::BAD_ARGS, "IPv6 flow label exceeds 20 bits");
+  }
+  ipv6FlowLabel_ = flowLabel;
+}
+
+socklen_t AsyncSocket::getConnectAddress(sockaddr_storage& storage) const {
+  auto len = addr_.getAddress(&storage);
+  if (ipv6FlowLabel_ != 0) {
+    // connect() rejects other destinations; getAddress() zeroes flowinfo.
+    DCHECK_EQ(addr_.getFamily(), AF_INET6);
+    reinterpret_cast<sockaddr_in6&>(storage).sin6_flowinfo =
+        htonl(ipv6FlowLabel_);
+  }
+  return len;
 }
 
 int AsyncSocket::socketConnect(const struct sockaddr* saddr, socklen_t len) {
@@ -1350,17 +1386,13 @@ void AsyncSocket::setErrMessageCB(ErrMessageCallback* callback) {
   VLOG(6) << "AsyncSocket::setErrMessageCB() this=" << this << ", fd=" << fd_
           << ", callback=" << callback << ", state=" << state_;
 
-  // In the latest stable kernel 4.14.3 as of 2017-12-04, unix domain
-  // socket does not support MSG_ERRQUEUE. So recvmsg(MSG_ERRQUEUE)
-  // will read application data from unix domain socket as error
-  // message, which breaks the message flow in application.  Feel free
-  // to remove the next code block if MSG_ERRQUEUE is added for unix
-  // domain socket in the future.
+  // Linux Unix domain sockets do not have an error queue. MSG_ERRQUEUE is
+  // ignored by AF_UNIX recvmsg(), which can consume normal application data.
   if (callback != nullptr) {
     cacheLocalAddress();
     if (localAddr_.getFamily() == AF_UNIX) {
       LOG(ERROR) << "Failed to set ErrMessageCallback=" << callback
-                 << " for Unix Doamin Socket where MSG_ERRQUEUE is unsupported,"
+                 << " for Unix Domain Socket where MSG_ERRQUEUE is unsupported,"
                  << " fd=" << fd_;
       return;
     }
@@ -1939,11 +1971,10 @@ void AsyncSocket::enableByteEvents() {
     //     kernel offset tracks the last unacknowledged byte, not the last
     //     written byte, the offset will end up being off.
     //
-    // There is already a fix in the Linux kernel to reset the kernel offset
-    // according to write_seq (written bytes) instead of snd_una (unacknowledged
-    // bytes) [1].
-    //
-    // For kernels without this patch, we adopt the following solution:
+    // Linux provides SOF_TIMESTAMPING_OPT_ID_TCP to initialize the offset from
+    // write_seq (written bytes) instead of snd_una (unacknowledged bytes) [1].
+    // AsyncSocket retains the following correction for kernels that predate
+    // that option.
     //
     // (1) We record the number of sent bytes and unacknowledged bytes before
     //     and after enabling byte events. If they change, we disable and
@@ -2042,7 +2073,7 @@ void AsyncSocket::enableByteEvents() {
 
 void AsyncSocket::write(
     WriteCallback* callback, const void* buf, size_t bytes, WriteFlags flags) {
-  iovec op;
+  iovec op{};
   op.iov_base = const_cast<void*>(buf);
   op.iov_len = bytes;
   writeImpl(callback, &op, 1, unique_ptr<IOBuf>(), bytes, flags);
@@ -3181,11 +3212,11 @@ void AsyncSocket::drainErrorQueue() noexcept {
     uint8_t ctrl[1024];
     unsigned char data;
 
-    struct iovec entry;
+    struct iovec entry{};
     entry.iov_base = &data;
     entry.iov_len = sizeof(data);
 
-    struct msghdr msg;
+    struct msghdr msg{};
     msg.msg_iov = &entry;
     msg.msg_iovlen = 1;
     msg.msg_name = nullptr;
@@ -3215,8 +3246,8 @@ size_t AsyncSocket::handleErrMessages() noexcept {
 #ifdef FOLLY_HAVE_MSG_ERRQUEUE
   uint8_t ctrl[1024];
   unsigned char data;
-  struct msghdr msg;
-  iovec entry;
+  struct msghdr msg{};
+  iovec entry{};
 
   entry.iov_base = &data;
   entry.iov_len = sizeof(data);
@@ -3617,7 +3648,7 @@ AsyncSocket::ReadCode AsyncSocket::processNormalRead() {
   // Dest address info
   msg.msg_name = nullptr;
   msg.msg_namelen = 0;
-  struct ::iovec iov; // unused in `ReadMode::ReadVec`
+  struct ::iovec iov{}; // unused in `ReadMode::ReadVec`
   if (readMode == AsyncReader::ReadCallback::ReadMode::ReadVec) {
     msg.msg_iov = iovs.data();
     msg.msg_iovlen = iovs.size();
@@ -4228,8 +4259,8 @@ AsyncSocket::WriteResult AsyncSocket::sendSocketMessage(
     }
   };
   if (state_ == StateEnum::FAST_OPEN) {
-    sockaddr_storage addr;
-    auto len = addr_.getAddress(&addr);
+    sockaddr_storage addr{};
+    auto len = getConnectAddress(addr);
     msg->msg_name = &addr;
     msg->msg_namelen = len;
     totalWritten = tfoSendMsg(fd_, msg, msg_flags);

@@ -86,14 +86,6 @@ class AsyncDetachFdCallback {
  * responding and no further progress can be made sending the data.
  */
 
-/**
- *This is a @deprecated approach to disabling TTLS and should be
- *removed after completing the migration to FOLLY_SO_TTLS_TRUSTED.
- */
-#if defined __linux__ && !defined FOLLY_SO_NO_TRANSPARENT_TLS
-#define FOLLY_SO_NO_TRANSPARENT_TLS 200
-#endif
-
 #if defined __linux__ && !defined FOLLY_SO_TTLS_TRUSTED
 #define FOLLY_SO_TTLS_TRUSTED 206
 #endif
@@ -104,10 +96,6 @@ class AsyncDetachFdCallback {
 
 #if defined __linux__ && !defined SO_NO_TSOCKS
 #define SO_NO_TSOCKS 201
-#endif
-
-#if defined(FOLLY_HAVE_SO_TIMESTAMPING) && FOLLY_HAVE_SO_TIMESTAMPING
-#define SO_MAX_ATTEMPTS_ENABLE_BYTEEVENTS 10
 #endif
 
 class AsyncSocket
@@ -1117,11 +1105,10 @@ class AsyncSocket
   size_t getRecvBufInUse() const;
 #endif
 
-/**
- * Sets a specific tcp personality
- * Available only on kernels 3.2 and greater
- */
+/** Applies a TCP personality through Meta's SO_SET_NAMESPACE socket option. */
+#ifndef SO_SET_NAMESPACE
 #define SO_SET_NAMESPACE 41
+#endif
   int setTCPProfile(int profd);
 
   /**
@@ -1222,6 +1209,16 @@ class AsyncSocket
    * Sets TOS or traffic class. Throws an exception on error.
    */
   void setTosOrTrafficClass(int tosOrTrafficClass);
+
+  /**
+   * Set the 20-bit IPv6 flow label passed to connect and TCP Fast Open.
+   * Must be called before connect(). A nonzero label requires a native IPv6
+   * destination; 0 (the default) clears the label. The caller must configure
+   * any socket options or flow-label registration required by the operating
+   * system before connecting.
+   * Throws AsyncSocketException for an invalid label or socket state.
+   */
+  void setIPv6FlowLabel(uint32_t flowLabel);
 
   /**
    * This flag controls whether or not IP_BIND_ADDRESS_NO_PORT is enabled for
@@ -1850,6 +1847,8 @@ class AsyncSocket
 
   int socketConnect(const struct sockaddr* addr, socklen_t len);
 
+  socklen_t getConnectAddress(sockaddr_storage& storage) const;
+
   virtual void scheduleConnectTimeout();
   void registerForConnectEvents();
 
@@ -2109,6 +2108,8 @@ class AsyncSocket
   // zerocopy re-enable logic
   size_t zeroCopyReenableThreshold_{0};
   size_t zeroCopyReenableCounter_{0};
+
+  uint32_t ipv6FlowLabel_{0}; ///< IPv6 flow label for connect; 0 if unset
 
   // zerocopy read
   bool zerocopyReadDisabled_{false};

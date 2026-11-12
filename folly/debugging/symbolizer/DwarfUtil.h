@@ -22,6 +22,7 @@
 
 #include <folly/Function.h>
 #include <folly/Range.h>
+#include <folly/debugging/symbolizer/DwarfCursor.h>
 #include <folly/debugging/symbolizer/Elf.h>
 #include <folly/debugging/symbolizer/ElfCache.h>
 #include <folly/debugging/symbolizer/detail/DwarfConstants.h>
@@ -72,7 +73,7 @@ struct CompilationUnit {
 
   bool is64Bit = false;
   uint8_t version = 0;
-  uint8_t unitType = DW_UT_compile; // DW_UT_compile or DW_UT_skeleton
+  uint8_t unitType = DW_UT_compile;
   uint8_t addrSize = 0;
   // Offset in .debug_info of this compilation unit.
   uint32_t offset = 0;
@@ -107,6 +108,17 @@ struct CompilationUnit {
   // Only the CompilationUnit that contains the caller functions needs this.
   // Indexed by (abbr.code - 1) if (abbr.code - 1) < abbrCache.size();
   folly::Range<DIEAbbreviation*> abbrCache;
+};
+
+struct CompilationUnitHeader {
+  bool is64Bit = false;
+  uint32_t size = 0;
+  uint8_t version = 0;
+  uint8_t unitType = DW_UT_compile;
+  uint8_t addrSize = 0;
+  uint32_t firstDie = 0;
+  uint64_t abbrevOffset = 0;
+  folly::Optional<uint64_t> dwoId;
 };
 
 // Contains the main compilation unit in the binary file and an optional
@@ -155,8 +167,8 @@ struct Attribute {
 // Get an ELF section by name.
 std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name);
 
-// All following read* functions advance their input and abort if there is not
-// enough room.
+// Span-based read* functions advance their input and abort if there is not
+// enough room. DwarfCursor overloads return structured errors instead.
 
 // Read (bitwise) one object of type T
 template <class T>
@@ -189,15 +201,27 @@ std::span<const uint8_t> readBytes(
     std::span<const uint8_t>& bytes, uint64_t len);
 
 AttributeSpec readAttributeSpec(std::span<const uint8_t>& bytes);
+DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
+    DwarfCursor& cursor);
 
-// Read an abbreviation, returning false at the end and advancing the input.
-bool readAbbreviation(std::span<const uint8_t>& section, DIEAbbreviation& abbr);
+// Read an abbreviation. An empty optional marks the end of an abbreviation
+// table.
+DwarfParseResult<folly::Optional<DIEAbbreviation>> readAbbreviation(
+    DwarfCursor& cursor);
 
 // Read a null-terminated string
 folly::StringPiece readNullTerminated(std::span<const uint8_t>& bytes);
 
 folly::StringPiece getStringFromStringSection(
     std::span<const uint8_t> bytes, uint64_t offset);
+
+DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
+    std::span<const uint8_t> debugInfo, size_t offset);
+
+// Find the contribution for dwoId in .debug_cu_index. A successful false
+// result means that no matching, usable entry was found.
+DwarfParseResult<bool> findDwpCompilationUnit(
+    std::span<const uint8_t> debugCuIndex, uint64_t dwoId, CompilationUnit& cu);
 
 CompilationUnits getCompilationUnits(
     ElfCacheBase* elfCache,
@@ -206,7 +230,8 @@ CompilationUnits getCompilationUnits(
     bool requireSplitDwarf = false);
 
 /** cu must exist during the life cycle of created Die. */
-Die getDieAtOffset(const CompilationUnit& cu, uint64_t offset);
+DwarfParseResult<Die> getDieAtOffset(
+    const CompilationUnit& cu, uint64_t offset);
 
 // Read attribute value.
 Attribute readAttribute(
@@ -244,7 +269,8 @@ folly::StringPiece getFunctionNameFromDie(
 folly::StringPiece getFunctionName(
     const CompilationUnit& srcu, uint64_t dieOffset);
 
-Die findDefinitionDie(const CompilationUnit& cu, const Die& die);
+DwarfParseResult<Die> findDefinitionDie(
+    const CompilationUnit& cu, const Die& die);
 
 } // namespace symbolizer
 } // namespace folly
