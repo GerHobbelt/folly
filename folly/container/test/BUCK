@@ -41,6 +41,28 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+fb_dirsync_cpp_benchmark(
+    name = "hive_bench",
+    srcs = ["HiveBench.cpp"],
+    deps = [
+        "fbsource//third-party/fmt:fmt",
+        "//folly:benchmark",
+        "//folly/container:hive",
+        "//folly/portability:gflags",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "hive_test",
+    srcs = ["HiveTest.cpp"],
+    deps = [
+        "//folly:conv",
+        "//folly:scope_guard",
+        "//folly/container:hive",
+        "//folly/portability:gtest",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "f14_set-test",
     srcs = [
@@ -80,8 +102,6 @@ fb_dirsync_cpp_unittest(
         "fbsource//xplat/folly:fbstring",
         "fbsource//xplat/folly:fbvector",
         "fbsource//xplat/folly:file",
-        "fbsource//xplat/folly:format",
-        "fbsource//xplat/folly:format_traits",
         "fbsource//xplat/folly:function",
         "fbsource//xplat/folly:glog",
         "fbsource//xplat/folly:indestructible",
@@ -267,8 +287,6 @@ fb_dirsync_cpp_unittest(
         "fbsource//xplat/folly:fbstring",
         "fbsource//xplat/folly:fbvector",
         "fbsource//xplat/folly:file",
-        "fbsource//xplat/folly:format",
-        "fbsource//xplat/folly:format_traits",
         "fbsource//xplat/folly:function",
         "fbsource//xplat/folly:glog",
         "fbsource//xplat/folly:indestructible",
@@ -589,6 +607,7 @@ fb_dirsync_cpp_unittest(
     ],
     deps = [
         "fbsource//third-party/glog:glog",
+        "fbsource//xplat/folly/portability:gmock",
         ":f14_test_util",
         ":tracking_types",
         "//folly:benchmark",
@@ -611,6 +630,7 @@ fb_dirsync_cpp_unittest(
     preprocessor_flags = ["-DFOLLY_F14_FORCE_FALLBACK=1"],
     deps = [
         "fbsource//third-party/glog:glog",
+        "fbsource//xplat/folly/portability:gmock",
         ":f14_test_util",
         ":tracking_types",
         "//folly:benchmark",
@@ -645,6 +665,7 @@ fb_dirsync_cpp_unittest(
     ],
     deps = [
         "fbsource//third-party/glog:glog",
+        "fbsource//xplat/folly/portability:gmock",
         ":f14_test_util",
         ":tracking_types",
         "//folly:benchmark",
@@ -667,6 +688,7 @@ fb_dirsync_cpp_unittest(
     preprocessor_flags = ["-DFOLLY_F14_FORCE_FALLBACK=1"],
     deps = [
         "fbsource//third-party/glog:glog",
+        "fbsource//xplat/folly/portability:gmock",
         ":f14_test_util",
         ":tracking_types",
         "//folly:benchmark",
@@ -932,6 +954,15 @@ fb_dirsync_cpp_unittest(
         "//folly:random",
         "//folly/container:intrusive_heap",
         "//folly/portability:gflags",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "intrusive_list_test",
+    srcs = ["IntrusiveListTest.cpp"],
+    deps = [
+        "//folly/container:intrusive_list",
         "//folly/portability:gtest",
     ],
 )

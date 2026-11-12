@@ -7,6 +7,7 @@ load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_benchmark.bzl", "fb_dir
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_binary.bzl", "fb_dirsync_cpp_binary")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_library.bzl", "fb_dirsync_cpp_library")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
+load("@fbsource//tools/build_defs/testinfra:network_access_utils.bzl", "network_access_utils")
 
 oncall("fbcode_entropy_wardens_folly")
 
@@ -361,10 +362,10 @@ fb_dirsync_cpp_benchmark(
     name = "conv_benchmark",
     srcs = ["ConvBenchmark.cpp"],
     deps = [
-        "fbsource//third-party/boost:boost_lexical_cast",  # @manual
         "//folly:benchmark",
         "//folly:conv",
         "//folly/container:irange",
+        "//folly/lang:hint",
         "//folly/lang:to_ascii",
     ],
 )
@@ -1071,7 +1072,6 @@ fb_dirsync_cpp_unittest(
     srcs = ["MPMCQueueTest.cpp"],
     labels = [tpx_labels.heavyweight],
     deps = [
-        "fbsource//third-party/boost:boost",  # @manual
         "fbsource//third-party/fmt:fmt",
         ":deterministic_schedule",
         "//folly:conv",
@@ -1495,7 +1495,6 @@ fb_dirsync_cpp_unittest(
     name = "string_test",
     srcs = ["StringTest.cpp"],
     deps = [
-        "fbsource//third-party/boost:boost_regex",  # @manual
         "fbsource//third-party/glog:glog",
         ":test_utils",
         "//folly:fbvector",
@@ -1519,6 +1518,7 @@ fb_dirsync_cpp_benchmark(
 fb_dirsync_cpp_unittest(
     name = "subprocess_test",
     srcs = ["SubprocessTest.cpp"],
+    network_access = network_access_utils.private(),
     # RE workers delegate cgroups, so the clone3 tests verify placement instead of skipping.
     remote_execution = re_test_utils.remote_execution_linux_default(),
     resources = [

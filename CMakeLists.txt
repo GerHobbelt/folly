@@ -41,7 +41,9 @@ endif ()
 set(CMAKE_MODULE_PATH
     "${CMAKE_CURRENT_SOURCE_DIR}/CMake" # for in-fbsource builds
     "${CMAKE_CURRENT_SOURCE_DIR}/../opensource/fbcode_builder/CMake"
-    # For shipit-transformed builds
+    # For shipit-transformed builds: the GitHub export puts fbcode_builder in
+    # tool/, while other source layouts, such as conda's, use build/.
+    "${CMAKE_CURRENT_SOURCE_DIR}/tool/fbcode_builder/CMake"
     "${CMAKE_CURRENT_SOURCE_DIR}/build/fbcode_builder/CMake"
     ${CMAKE_MODULE_PATH}
 )
@@ -703,6 +705,14 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     F14SetTest.cpp
     BENCHMARK
+    container_hive_bench
+    SOURCES
+    HiveBench.cpp
+    TEST
+    container_hive_test
+    SOURCES
+    HiveTest.cpp
+    BENCHMARK
     container_fbvector_benchmark
     SOURCES
     FBVectorBenchmark.cpp
@@ -728,6 +738,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     container_heap_vector_types_test
     SOURCES
     heap_vector_types_test.cpp
+    TEST
+    container_intrusive_list_test
+    SOURCES
+    IntrusiveListTest.cpp
     TEST
     container_map_util_test
     WINDOWS_DISABLED

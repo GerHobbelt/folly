@@ -91,7 +91,6 @@ folly_add_library(
     Benchmark.h
     detail/BenchmarkAdaptive.h
   DEPS
-    Boost::regex
     folly_detail_perf_scoped
     folly_file_util
     folly_json_dynamic
@@ -348,7 +347,6 @@ folly_add_library(
     folly_conv
     folly_detail_iterators
     folly_expected
-    folly_format
     folly_function
     folly_hash_hash
     folly_json_dynamic
@@ -516,7 +514,6 @@ folly_add_library(
   DEPS
     folly_detail_fingerprint_polynomial
     folly_portability
-  EXPORTED_DEPS folly_range
 )
 
 folly_add_library(
@@ -549,38 +546,6 @@ if (FOLLY_HAVE_OPENSSL)
 else ()
   folly_exclude_headers(FmtUtility.h)
 endif ()
-
-folly_add_library(
-  NAME format
-  SRCS Format.cpp
-  HEADERS
-    Format-inl.h
-    Format.h
-    FormatArg.h
-  DEPS
-    fmt::fmt
-    folly_constexpr_math
-    folly_container_array
-  EXPORTED_DEPS
-    folly_c_portability
-    folly_conv
-    folly_exception
-    folly_format_traits
-    folly_lang_exception
-    folly_lang_to_ascii
-    folly_likely
-    folly_map_util
-    folly_portability
-    folly_portability_windows
-    folly_range
-    folly_string
-    folly_traits
-)
-
-folly_add_library(
-  NAME format_traits
-  HEADERS FormatTraits.h
-)
 
 folly_add_library(
   NAME function
@@ -899,7 +864,6 @@ folly_add_library(
     fmt::fmt
     folly_detail_ip_address_source
     folly_exception
-    folly_format
     folly_net_net_ops
     folly_scope_guard
     folly_small_vector
@@ -1388,14 +1352,7 @@ set_property(GLOBAL APPEND PROPERTY FOLLY_MONOLITHIC_EXTERNAL_DEPS Boost::regex)
 folly_add_library(
   NAME utf8_string
   HEADERS UTF8String.h
-  EXPORTED_DEPS Boost::regex
-)
-set_property(GLOBAL APPEND PROPERTY FOLLY_MONOLITHIC_EXTERNAL_DEPS Boost::regex)
-
-folly_add_library(
-  NAME utf8_string_icu
-  HEADERS UTF8String.h
-  EXPORTED_DEPS Boost::headers
+  EXPORTED_DEPS folly_lang_exception
 )
 
 folly_add_library(

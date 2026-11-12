@@ -105,7 +105,6 @@ folly_add_library(
   NAME fbvector
   HEADERS FBVector.h
   EXPORTED_DEPS
-    folly_format_traits
     folly_lang_checked_math
     folly_lang_exception
     folly_lang_hint
@@ -183,11 +182,24 @@ folly_add_library(
 )
 
 folly_add_library(
+  NAME hive
+  HEADERS Hive.h
+  EXPORTED_DEPS
+    folly_c_portability
+    folly_constexpr_math
+    folly_container_range_traits
+    folly_lang_exception
+    folly_memory_memory_resource
+    folly_scope_guard
+    folly_utility
+)
+
+folly_add_library(
   NAME intrusive_heap
   HEADERS IntrusiveHeap.h
   EXPORTED_DEPS
     ${GLOG_LIBRARIES}
-    Boost::headers
+    folly_container_detail_intrusive_list
     folly_lang_builtin
     folly_portability
 )
@@ -195,7 +207,9 @@ folly_add_library(
 folly_add_library(
   NAME intrusive_list
   HEADERS IntrusiveList.h
-  EXPORTED_DEPS Boost::headers
+  EXPORTED_DEPS
+    Boost::headers
+    folly_container_detail_intrusive_list
 )
 
 folly_add_library(
@@ -285,7 +299,6 @@ folly_add_library(
   HEADERS small_vector.h
   EXPORTED_DEPS
     folly_constexpr_math
-    folly_format_traits
     folly_functional_invoke
     folly_hash_hash
     folly_lang_align
