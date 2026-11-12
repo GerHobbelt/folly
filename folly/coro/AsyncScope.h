@@ -28,7 +28,7 @@
 #include <folly/coro/detail/Barrier.h>
 #include <folly/coro/detail/BarrierTask.h>
 #include <folly/futures/Future.h>
-#include <folly/portability/SourceLocation.h>
+#include <folly/lang/source_location.h>
 #include <folly/synchronization/RelaxedAtomic.h>
 
 #include <glog/logging.h>
@@ -36,6 +36,7 @@
 #include <atomic>
 #include <cassert>
 #include <optional>
+#include <source_location>
 
 #if FOLLY_HAS_COROUTINES
 
@@ -130,7 +131,7 @@ class AsyncScope {
   void addWithSourceLoc(
       Awaitable&& awaitable,
       void* returnAddress = nullptr,
-      source_location sourceLocation = source_location::current());
+      std::source_location sourceLocation = std::source_location::current());
 
   /**
    * Asynchronously wait for all started tasks to complete.
@@ -155,7 +156,7 @@ class AsyncScope {
       Awaitable awaitable,
       bool throwOnJoin,
       folly::exception_wrapper& maybeException,
-      std::optional<source_location> source,
+      std::optional<std::source_location> source,
       std::atomic<bool>& exceptionRaised) {
     static_assert(
         std::is_void_v<await_result_t<Awaitable>> ||
@@ -179,7 +180,7 @@ class AsyncScope {
     if (exn && !exn.get_exception<OperationCancelled>()) {
       if (throwOnJoin) {
         LOG(ERROR)
-            << (source.has_value() ? sourceLocationToString(source.value())
+            << (source.has_value() ? source_location_to_string(source.value())
                                    : "")
             << "Unhandled exception thrown from task added to AsyncScope: "
             << exn;
@@ -188,7 +189,7 @@ class AsyncScope {
         }
       } else {
         LOG(DFATAL)
-            << (source.has_value() ? sourceLocationToString(source.value())
+            << (source.has_value() ? source_location_to_string(source.value())
                                    : "")
             << "Unhandled exception thrown from task added to AsyncScope: "
             << exn;
@@ -241,7 +242,7 @@ template <typename Awaitable>
 FOLLY_NOINLINE inline void AsyncScope::addWithSourceLoc(
     Awaitable&& awaitable,
     void* returnAddress,
-    source_location sourceLocation) {
+    std::source_location sourceLocation) {
   CHECK(!joined_)
       << "It is invalid to add() more work after work has been joined";
   anyTasksStarted_ = true;
@@ -337,7 +338,7 @@ class CancellableAsyncScope {
       Awaitable&& awaitable,
       std::optional<CancellationToken> token,
       void* returnAddress = nullptr,
-      source_location sourceLocation = source_location::current()) {
+      std::source_location sourceLocation = std::source_location::current()) {
     scope_.addWithSourceLoc(
         co_withCancellation(
             token ? cancellation_token_merge(*token, cancellationToken_)
@@ -350,7 +351,7 @@ class CancellableAsyncScope {
   template <typename Awaitable>
   void addWithSourceLoc(
       Awaitable&& awaitable,
-      source_location sourceLocation = source_location::current()) {
+      std::source_location sourceLocation = std::source_location::current()) {
     addWithSourceLoc(
         std::forward<Awaitable>(awaitable),
         std::nullopt,

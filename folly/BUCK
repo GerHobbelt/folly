@@ -1022,6 +1022,8 @@ fb_dirsync_cpp_library(
     exported_deps = [
         "fbsource//third-party/fmt:fmt",
         ":cpp_attributes",
+        "//folly/lang:exception",
+        "//folly/portability:fmt_compile",
     ],
 )
 
@@ -1525,7 +1527,6 @@ non_fbcode_target(
         "fbsource//xplat/third-party/linker_lib:atomic",
         "fbsource//xplat/third-party/openssl:crypto",
         "fbsource//xplat/third-party/openssl:ssl",
-        "//third-party/boost:boost_filesystem",
         "//third-party/boost:boost_system",
         "//xplat/folly:discriminated_ptr",
         "//xplat/folly:stop_watch",
@@ -1548,7 +1549,6 @@ FOLLY_TEST_SRCS = [
     "test/FBVectorTestUtil.cpp",
     "test/FBVectorTest.cpp",
     "test/ForeachTest.cpp",
-    "test/FormatTest.cpp",
     "test/FunctionTest.cpp",
     "test/HashTest.cpp",
     "test/LoggingTest.cpp",
@@ -1605,7 +1605,6 @@ non_fbcode_target(
     use_instrumentation_test = True,
     deps = [
         "fbsource//third-party/boost:boost",
-        "fbsource//third-party/boost:boost_filesystem",
         "fbsource//third-party/boost:boost_system",
         "fbsource//third-party/glog:glog",
         "fbsource//xplat/folly:atomic_hash_map",
@@ -1795,7 +1794,6 @@ non_fbcode_target(
     use_instrumentation_test = True,
     deps = [
         "fbsource//third-party/boost:boost",
-        "fbsource//third-party/boost:boost_filesystem",
         "fbsource//third-party/boost:boost_system",
         "fbsource//third-party/glog:glog",
         "fbsource//xplat/folly:atomic_hash_map",

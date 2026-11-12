@@ -18,21 +18,7 @@ include(CheckIncludeFileCXX)
 include(CheckFunctionExists)
 include(CMakePushCheckState)
 
-function (folly_manifest_path manifest out)
-  # for in-fbsource builds
-  set(path
-      "${CMAKE_CURRENT_SOURCE_DIR}/../opensource/fbcode_builder/manifests/${manifest}"
-  )
-  if (NOT EXISTS "${path}")
-    # For shipit-transformed builds
-    set(path
-        "${CMAKE_CURRENT_SOURCE_DIR}/build/fbcode_builder/manifests/${manifest}"
-    )
-  endif ()
-  set(${out}
-      "${path}"
-      PARENT_SCOPE)
-endfunction ()
+include(FBFetchFromManifest)
 
 # Fetch the archive or commit `manifest` pins, so a fetched dependency cannot
 # drift from the one getdeps builds. OVERRIDE_FIND_PACKAGE makes a later
@@ -41,42 +27,6 @@ endfunction ()
 # directories are not set in the caller's scope; read them back with
 # FetchContent_GetProperties.
 function (folly_fetch_from_manifest name manifest)
-  folly_manifest_path(${manifest} path)
-  file(READ "${path}" text)
-  include(FetchContent)
-  # A fetched dependency is a build-time convenience, not part of what folly
-  # installs, so suppress its install rules. Consumers get it from the
-  # find_package() calls in folly-config.cmake instead.
-  set(exclude "")
-  if (CMAKE_VERSION VERSION_LESS 3.28)
-    message(
-      WARNING
-        "Fetching ${name} needs CMake 3.28 to keep it out of folly's install, "
-        "so install will fail. Install ${name}, or configure with "
-        "-DCMAKE_SKIP_INSTALL_RULES=ON to build without installing.")
-  else ()
-    set(exclude EXCLUDE_FROM_ALL)
-  endif ()
-  if (text MATCHES
-      "url = (https://[^\r\n]+\\.tar\\.gz)[\r\n]+sha256 = ([0-9a-f]+)")
-    message(STATUS "${name} not found, fetching ${CMAKE_MATCH_1}")
-    FetchContent_Declare(
-      ${name}
-      URL "${CMAKE_MATCH_1}"
-      URL_HASH SHA256=${CMAKE_MATCH_2}
-      OVERRIDE_FIND_PACKAGE ${exclude})
-  elseif (text MATCHES "repo_url = ([^\r\n]+)[\r\n]+rev = ([0-9a-f]+)")
-    # A revision pins the tree as tightly as the sha256 above.
-    message(
-      STATUS "${name} not found, fetching ${CMAKE_MATCH_1} ${CMAKE_MATCH_2}")
-    FetchContent_Declare(
-      ${name}
-      GIT_REPOSITORY "${CMAKE_MATCH_1}"
-      GIT_TAG "${CMAKE_MATCH_2}"
-      OVERRIDE_FIND_PACKAGE ${exclude})
-  else ()
-    message(FATAL_ERROR "no archive or pinned commit in ${path}")
-  endif ()
   # Some dependencies build a static library whatever BUILD_SHARED_LIBS says,
   # gflags and libevent among them, and folly links those into its shared
   # libraries. An ELF linker takes that only if the objects are position
@@ -84,13 +34,7 @@ function (folly_fetch_from_manifest name manifest)
   if (BUILD_SHARED_LIBS)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
   endif ()
-  # CMAKE_REQUIRED_* configure folly's own check_* calls, and a subproject
-  # inherits them. An imported target such as Threads::Threads is absent from
-  # the separate project a try_compile() generates, so a dependency's own checks
-  # fail there with "target was not found".
-  cmake_push_check_state(RESET)
-  FetchContent_MakeAvailable(${name})
-  cmake_pop_check_state()
+  fb_fetch_from_manifest(${name} ${manifest} OVERRIDE_FIND_PACKAGE)
   set_property(GLOBAL APPEND PROPERTY FOLLY_FETCHED_DEPS ${name})
 endfunction ()
 
@@ -113,16 +57,21 @@ set(Boost_USE_STATIC_LIBS "${FOLLY_BOOST_LINK_STATIC}")
 # link them globally. Targets that need specific Boost libraries should
 # add them to their EXTERNAL_DEPS (e.g., Boost::regex, Boost::context).
 # Boost::thread is needed by Windows pthread compatibility layer.
-set(FOLLY_BOOST_COMPONENTS context filesystem program_options regex)
+set(FOLLY_BOOST_COMPONENTS context regex)
 if (WIN32)
   list(APPEND FOLLY_BOOST_COMPONENTS thread)
 endif ()
 
 # CMake 4 dropped FindBoost, so this config-only probe warns without QUIET.
-find_package(Boost 1.69.0 QUIET COMPONENTS ${FOLLY_BOOST_COMPONENTS})
+# folly/cli's ProgramOptions is built only if Boost.ProgramOptions is found.
+find_package(Boost 1.69.0 QUIET COMPONENTS ${FOLLY_BOOST_COMPONENTS}
+             OPTIONAL_COMPONENTS program_options)
 if (NOT Boost_FOUND)
   set(BOOST_ENABLE_CMAKE ON)
-  set(BOOST_INCLUDE_LIBRARIES ${FOLLY_BOOST_COMPONENTS})
+  # A parent project that builds folly can ask for more of Boost's libraries
+  # in BOOST_INCLUDE_LIBRARIES, as eden does for filesystem.
+  list(APPEND BOOST_INCLUDE_LIBRARIES ${FOLLY_BOOST_COMPONENTS})
+  list(REMOVE_DUPLICATES BOOST_INCLUDE_LIBRARIES)
   # Boost 1.83's libs/predef and libs/filesystem still ask for
   # cmake_minimum_required 2.8 and 3.0. CMake 4 rejects anything below 3.5 and
   # warns below 3.10.
@@ -139,7 +88,7 @@ if (NOT Boost_FOUND)
     boost_headers INTERFACE "$<BUILD_INTERFACE:${Boost_INCLUDE_DIRS}>")
   # Both the alias and the underlying name get linked.
   set(folly_boost_local Boost::headers boost_headers)
-  foreach (folly_boost_component IN LISTS FOLLY_BOOST_COMPONENTS)
+  foreach (folly_boost_component IN LISTS BOOST_INCLUDE_LIBRARIES)
     list(APPEND folly_boost_local "Boost::${folly_boost_component}"
          "boost_${folly_boost_component}")
   endforeach ()
@@ -171,8 +120,11 @@ if (NOT FASTFLOAT_FOUND)
 endif ()
 list(APPEND FOLLY_INCLUDE_DIRECTORIES ${FASTFLOAT_INCLUDE_DIR})
 
+# gflags is optional: without it, folly/portability/GFlags.h defines folly's
+# flags as plain variables. The tests and benchmarks use gflags directly, so
+# they still need it.
 find_package(Gflags MODULE)
-if (NOT LIBGFLAGS_FOUND)
+if (NOT LIBGFLAGS_FOUND AND (BUILD_TESTS OR BUILD_BENCHMARKS))
   # As a subproject gflags builds only its single-threaded library.
   set(GFLAGS_BUILD_gflags_LIB ON)
   set(GFLAGS_BUILD_gflags_nothreads_LIB OFF)
@@ -193,12 +145,15 @@ if (NOT LIBGFLAGS_FOUND)
     GLOBAL APPEND PROPERTY FOLLY_BUILD_LOCAL_TARGETS gflags gflags_static
                            gflags::gflags gflags::gflags_static)
 endif ()
-set(FOLLY_HAVE_LIBGFLAGS ${LIBGFLAGS_FOUND})
+# folly-config.cmake.in substitutes this, so it has to be a literal ON or OFF.
 if (LIBGFLAGS_FOUND)
+  set(FOLLY_HAVE_LIBGFLAGS ON)
   list(APPEND FOLLY_LINK_LIBRARIES ${LIBGFLAGS_LIBRARY})
   list(APPEND FOLLY_INCLUDE_DIRECTORIES ${LIBGFLAGS_INCLUDE_DIR})
   set(FOLLY_LIBGFLAGS_LIBRARY ${LIBGFLAGS_LIBRARY})
   set(FOLLY_LIBGFLAGS_INCLUDE ${LIBGFLAGS_INCLUDE_DIR})
+else ()
+  set(FOLLY_HAVE_LIBGFLAGS OFF)
 endif ()
 
 find_package(Glog MODULE)
@@ -258,14 +213,6 @@ set(GLOG_LIBRARY glog::glog)
 set(GLOG_LIBRARIES glog::glog)
 ")
   set_property(GLOBAL APPEND PROPERTY FOLLY_BUILD_LOCAL_TARGETS glog glog::glog)
-  # glog's own install(EXPORT glog-targets) is validated even though nothing
-  # installs it, and it names the fetched gflags. Confine that edge too.
-  get_target_property(folly_glog_link glog INTERFACE_LINK_LIBRARIES)
-  if (folly_glog_link)
-    folly_localize_deps(folly_glog_link ${folly_glog_link})
-    set_property(TARGET glog PROPERTY INTERFACE_LINK_LIBRARIES
-                                      ${folly_glog_link})
-  endif ()
 endif ()
 set(FOLLY_HAVE_LIBGLOG ON)
 list(APPEND FOLLY_LINK_LIBRARIES glog::glog)
@@ -321,15 +268,8 @@ endif ()
 # configure; that is only workable because nothing here compiles against
 # OpenSSL at configure time.
 function (folly_build_openssl)
-  folly_manifest_path(openssl path)
-  file(READ "${path}" text)
-  if (NOT text MATCHES
-      "url = (https://[^\r\n]+\\.tar\\.gz)[\r\n]+sha256 = ([0-9a-f]+)")
-    message(FATAL_ERROR "no archive in ${path}")
-  endif ()
-  # Captured now: any intervening command that matches clobbers CMAKE_MATCH_*.
-  set(url "${CMAKE_MATCH_1}")
-  set(sha "${CMAKE_MATCH_2}")
+  fb_manifest_value(openssl download url url)
+  fb_manifest_value(openssl download sha256 sha)
   # The trailing letter matters: 1.1.x releases are versioned 1.1.1w and the
   # like, and that is the string FindOpenSSL would have reported.
   if (NOT url MATCHES "openssl-([0-9]+\\.[0-9]+\\.[0-9]+[a-z]*)")
@@ -690,6 +630,17 @@ if (FOLLY_LIBRARY_SANITIZE_ADDRESS)
         -fno-sanitize=unsigned-integer-overflow)
     list(APPEND FOLLY_CXX_FLAGS ${FOLLY_ASAN_FLAGS})
   endif ()
+endif ()
+
+# folly/cli's ProgramOptions needs gflags and Boost.ProgramOptions. The library,
+# its installed headers and the components folly-config.cmake asks for all
+# follow this.
+if (TARGET Boost::program_options AND (LIBGFLAGS_FOUND OR gflags_FOUND))
+  set(FOLLY_BUILD_CLI_PROGRAM_OPTIONS ON)
+  set(FOLLY_BOOST_PROGRAM_OPTIONS program_options)
+else ()
+  set(FOLLY_BUILD_CLI_PROGRAM_OPTIONS OFF)
+  set(FOLLY_BOOST_PROGRAM_OPTIONS "")
 endif ()
 
 add_library(folly_deps INTERFACE)

@@ -1,3 +1,4 @@
+load("@fbcode_macros//build_defs/lib:re_test_utils.bzl", "re_test_utils")
 load("@fbsource//tools/build_defs:fb_xplat_cxx_binary.bzl", "fb_xplat_cxx_binary")
 load("@fbsource//tools/build_defs:fb_xplat_cxx_test.bzl", "fb_xplat_cxx_test")
 load("@fbsource//tools/build_defs:platform_defs.bzl", "ANDROID", "CXX", "FBCODE")
@@ -713,60 +714,19 @@ fb_dirsync_cpp_unittest(
     name = "fmt_utility_test",
     srcs = ["FmtUtilityTest.cpp"],
     deps = [
+        "fbsource//third-party/fmt:fmt",
         "fbsource//third-party/googletest:gtest",
         "//folly:fmt_utility",
     ],
 )
 
 fb_dirsync_cpp_benchmark(
-    name = "format_benchmark",
-    srcs = ["FormatBenchmark.cpp"],
-    args = [
-        "--json",
-    ],
-    compiler_flags = select({
-        "DEFAULT": [],
-        "ovr_config//compiler:clang": [
-            "-ftemplate-depth=512",
-        ],
-    }),
+    name = "fmt_utility_bench",
+    srcs = ["FmtUtilityBench.cpp"],
     deps = [
-        "fbsource//third-party/glog:glog",
         "//folly:benchmark",
-        "//folly:fbvector",
-        "//folly:format",
-        "//folly:utility",
+        "//folly:fmt_utility",
         "//folly/init:init",
-        "//folly/json:dynamic",
-    ],
-)
-
-# This test depends only on :format.  Tests for user-defined formatters
-# should be added to format_other_test.
-fb_dirsync_cpp_unittest(
-    name = "format_test",
-    srcs = ["FormatTest.cpp"],
-    deps = [
-        "fbsource//third-party/fmt:fmt",
-        "//folly:format",
-        "//folly:utility",
-        "//folly/portability:gtest",
-    ],
-)
-
-fb_dirsync_cpp_unittest(
-    name = "format_other_test",
-    srcs = ["FormatOtherTest.cpp"],
-    deps = [
-        "fbsource//third-party/glog:glog",
-        "//folly:fbvector",
-        "//folly:file_util",
-        "//folly:format",
-        "//folly:portability",
-        "//folly:small_vector",
-        "//folly/json:dynamic",
-        "//folly/portability:gflags",
-        "//folly/portability:gtest",
     ],
 )
 
@@ -1234,6 +1194,15 @@ fb_dirsync_cpp_unittest(
     ],
 )
 
+fb_dirsync_cpp_unittest(
+    name = "preprocessor_test",
+    srcs = ["PreprocessorTest.cpp"],
+    deps = [
+        "//folly:preprocessor",
+        "//folly/portability:gtest",
+    ],
+)
+
 fb_dirsync_cpp_benchmark(
     name = "producer_consumer_queue_benchmark",
     srcs = ["ProducerConsumerQueueBenchmark.cpp"],
@@ -1538,6 +1507,8 @@ fb_dirsync_cpp_benchmark(
 fb_dirsync_cpp_unittest(
     name = "subprocess_test",
     srcs = ["SubprocessTest.cpp"],
+    # RE workers delegate cgroups, so the clone3 tests verify placement instead of skipping.
+    remote_execution = re_test_utils.remote_execution_linux_default(),
     resources = [
         ":subprocess_test_parent_death_helper",
     ],

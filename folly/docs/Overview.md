@@ -94,10 +94,6 @@ A polymorphic wrapper for callables similar to `std::function` but not copyable 
 
 Futures is a framework for expressing asynchronous code in C++ using the Promise/Future pattern.
 
-#### [`Format.h`](Format.md)
-
-Python-style formatting utilities.
-
 #### `gen/`
 
 This library makes it possible to write declarative comprehensions for
@@ -116,7 +112,7 @@ A collection of utilities to deal with IPAddresses, including ipv4 and ipv6.
 #### `io/`
 
 A collection of useful of abstractions for high-performance io. This is heavily relied upon
-in Facebook's internally networking code.
+in Meta's internal networking code.
 
 #### `Hash.h`
 

@@ -14,16 +14,20 @@
  * limitations under the License.
  */
 
+#include <folly/lang/source_location.h>
+
+#include <source_location>
+
 #include <fmt/format.h>
-#include <folly/Format.h>
-#include <folly/portability/GTest.h>
 
-TEST(Format, demo) {
-  std::string s1 = fmt::format("The answer to {} is {}", "life", 42);
-  EXPECT_EQ(s1, "The answer to life is 42");
+namespace folly {
 
-  std::string s2 = fmt::format("{0}{0}{0}{0} Batman!", "na");
-  EXPECT_EQ(s2, "nananana Batman!");
-
-  EXPECT_EQ(fmt::format("{:.2f}", 3.1415926535), "3.14");
+std::string source_location_to_string(const std::source_location& location) {
+  return fmt::format(
+      "{}:{} [{}]",
+      location.file_name(),
+      location.line(),
+      location.function_name());
 }
+
+} // namespace folly

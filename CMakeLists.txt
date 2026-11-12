@@ -191,6 +191,15 @@ else ()
 endif ()
 include(FollyFunctions)
 
+# A parent project's BUILD_TESTS is for its own tests. Set before option(),
+# which then adds no BUILD_TESTS to the parent's cache.
+if (NOT CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  set(BUILD_TESTS OFF)
+endif ()
+# Defined before folly-deps, which requires gflags only for these.
+option(BUILD_TESTS "If enabled, compile the tests." OFF)
+option(BUILD_BENCHMARKS "If enabled, compile the benchmarks." OFF)
+
 include(folly-deps) # Find the required packages
 
 # A shared folly links what it was built against, and a fetched dependency
@@ -243,6 +252,10 @@ remove_matches_from_lists(
   "^${FOLLY_DIR_REGEX_ESCAPED}/rust/"
   "^${FOLLY_DIR_REGEX_ESCAPED}/ext/buck2/"
 )
+if (NOT FOLLY_BUILD_CLI_PROGRAM_OPTIONS)
+  list(REMOVE_ITEM hfiles ${FOLLY_DIR}/cli/NestedCommandLineApp.h
+       ${FOLLY_DIR}/cli/ProgramOptions.h)
+endif ()
 # Add test utility headers that are part of public API
 list(
   APPEND
@@ -268,6 +281,8 @@ list(
   ${FOLLY_DIR}/io/async/test/TimeUtil.h
   ${FOLLY_DIR}/io/async/test/UndelayedDestruction.h
   ${FOLLY_DIR}/io/async/test/Util.h
+  ${FOLLY_DIR}/logging/test/TestLogHandler.h
+  ${FOLLY_DIR}/synchronization/test/Barrier.h
   ${FOLLY_DIR}/synchronization/test/Semaphore.h
   ${FOLLY_DIR}/test/DeterministicSchedule.h
   ${FOLLY_DIR}/test/TestUtils.h
@@ -332,6 +347,8 @@ add_library(
   folly_test_util
   ${FOLLY_DIR}/test/DeterministicSchedule.cpp
   ${FOLLY_DIR}/json/JsonTestUtil.cpp
+  ${FOLLY_DIR}/io/async/test/TimeUtil.cpp
+  ${FOLLY_DIR}/logging/test/TestLogHandler.cpp
 )
 add_library(Folly::folly_test_util ALIAS folly_test_util)
 target_compile_definitions(
@@ -342,6 +359,24 @@ set_property(TARGET folly_test_util PROPERTY VERSION ${PACKAGE_VERSION})
 target_link_libraries(folly_test_util PUBLIC folly ${LIBGMOCK_LIBRARIES})
 apply_folly_compile_options_to_target(folly_test_util)
 list(APPEND FOLLY_INSTALL_TARGETS folly_test_util)
+
+# The main() of folly's tests, for downstream test executables. Each target
+# that links this compiles TestMain.cpp itself, against its own GoogleTest.
+add_library(folly_test_main INTERFACE)
+add_library(Folly::folly_test_main ALIAS folly_test_main)
+target_sources(
+  folly_test_main
+  INTERFACE
+    $<BUILD_INTERFACE:${FOLLY_DIR}/test/common/TestMain.cpp>
+    $<INSTALL_INTERFACE:${INCLUDE_INSTALL_DIR}/folly/test/common/TestMain.cpp>
+)
+target_link_libraries(folly_test_main INTERFACE folly)
+list(APPEND FOLLY_INSTALL_TARGETS folly_test_main)
+install(
+  FILES
+  ${FOLLY_DIR}/test/common/TestMain.cpp
+  DESTINATION ${INCLUDE_INSTALL_DIR}/folly/test/common
+)
 
 install(
   TARGETS
@@ -419,8 +454,6 @@ install(
   COMPONENT dev
 )
 
-option(BUILD_TESTS "If enabled, compile the tests." OFF)
-option(BUILD_BENCHMARKS "If enabled, compile the benchmarks." OFF)
 option(
   BUILD_BROKEN_TESTS
   "If enabled, compile tests that are known to be broken."
@@ -442,14 +475,8 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     "If enabled, use the google test integration included in CMake."
     ON
   )
-  find_package(GMock MODULE)
-  if (NOT LIBGMOCK_FOUND)
-    # Everything else uses the shared runtime; gtest would pick the static one.
-    set(gtest_force_shared_crt ON)
-    folly_fetch_from_manifest(GTest googletest)
-    # The module picks up the GTest:: targets a fetched googletest declares.
-    find_package(GMock MODULE REQUIRED)
-  endif ()
+  # So that find_package(GTest) finds a fetched googletest too.
+  fb_find_or_fetch_gmock(OVERRIDE_FIND_PACKAGE)
   find_package(GTest MODULE REQUIRED)
   if (USE_CMAKE_GOOGLE_TEST_INTEGRATION)
     include(GoogleTest OPTIONAL RESULT_VARIABLE HAVE_CMAKE_GTEST)
@@ -1800,18 +1827,6 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     SOURCES
     FmtUtilityTest.cpp
     TEST
-    format_other_test
-    SOURCES
-    FormatOtherTest.cpp
-    BENCHMARK
-    format_benchmark
-    SOURCES
-    FormatBenchmark.cpp
-    TEST
-    format_test
-    SOURCES
-    FormatTest.cpp
-    TEST
     function_test
     BROKEN
     SOURCES
@@ -1929,6 +1944,10 @@ if (BUILD_TESTS OR BUILD_BENCHMARKS)
     portability_test
     SOURCES
     PortabilityTest.cpp
+    TEST
+    preprocessor_test
+    SOURCES
+    PreprocessorTest.cpp
     # Turns out this benchmark uses Linux only API for setting CPU affinity i.e. cpu_set_t.
     BENCHMARK
     producer_consumer_queue_benchmark

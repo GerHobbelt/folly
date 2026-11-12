@@ -27,7 +27,7 @@ endif()
 
 # Likewise for gflags, which the targets name when folly built it as a
 # subproject rather than finding it on the system.
-if(NOT TARGET gflags::gflags_static)
+if(@FOLLY_HAVE_LIBGFLAGS@ AND NOT TARGET gflags::gflags_static)
   find_package(gflags QUIET)
 endif()
 
@@ -62,8 +62,7 @@ set(Boost_USE_STATIC_LIBS "@FOLLY_BOOST_LINK_STATIC@")
 find_package(Boost 1.69.0 REQUIRED
   COMPONENTS
     context
-    filesystem
-    program_options
+    @FOLLY_BOOST_PROGRAM_OPTIONS@
     regex
     thread
 )

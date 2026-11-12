@@ -97,8 +97,6 @@ struct ApplyInvoke {
 
 //////////////////////////////////////////////////////////////////////
 
-/* using override */ using std::apply;
-
 /**
  * Get a tuple of references from the passed tuple, forwarding will be applied
  * on the individual types of the tuple based on the value category of the
@@ -166,8 +164,8 @@ class Uncurry {
 
   template <class Tuple>
   auto operator()(Tuple&& tuple) const
-      -> decltype(apply(std::declval<F>(), std::forward<Tuple>(tuple))) {
-    return apply(func_, std::forward<Tuple>(tuple));
+      -> decltype(std::apply(std::declval<F>(), std::forward<Tuple>(tuple))) {
+    return std::apply(func_, std::forward<Tuple>(tuple));
   }
 
  private:

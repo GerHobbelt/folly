@@ -1,25 +1,25 @@
-Folly: Facebook Open-source Library
-===================================
+Folly: Foundational Open-source Library
+=======================================
 
-[![linux](https://github.com/facebook/folly/actions/workflows/linux.yml/badge.svg)](https://github.com/facebook/folly/actions/workflows/linux.yml)
-[![macos](https://github.com/facebook/folly/actions/workflows/macos.yml/badge.svg)](https://github.com/facebook/folly/actions/workflows/macos.yml)
-[![windows](https://github.com/facebook/folly/actions/workflows/windows.yml/badge.svg)](https://github.com/facebook/folly/actions/workflows/windows.yml)
+[![linux](https://github.com/meta/folly/actions/workflows/linux.yml/badge.svg)](https://github.com/meta/folly/actions/workflows/linux.yml)
+[![macos](https://github.com/meta/folly/actions/workflows/macos.yml/badge.svg)](https://github.com/meta/folly/actions/workflows/macos.yml)
+[![windows](https://github.com/meta/folly/actions/workflows/windows.yml/badge.svg)](https://github.com/meta/folly/actions/workflows/windows.yml)
 
 # What is `folly`?
 
 <img src="static/logo.svg" alt="Logo Folly" width="15%" align="right" />
 
-Folly (an acronym loosely after Facebook Open Source Library) is a
+Folly (originally an acronym for Facebook Open-source Library) is a
 library of C++20 components designed with practicality and efficiency
 in mind. **Folly contains a variety of core library components used extensively
-at Facebook**. In particular, it's often a dependency of Facebook's other
+at Meta**. In particular, it's often a dependency of Meta's other
 open source C++ efforts and place where those projects can share code.
 
-It complements (as opposed to competing against) offerings
-such as Boost and of course `std`. In fact, we embark on defining our
-own component only when something we need is either not available, or
-does not meet the needed performance profile. We endeavor to remove
-things from folly if or when `std` or Boost obsoletes them.
+It builds on `std` and fills its gaps. We add a component when `std`
+doesn't provide it, or doesn't meet the performance, scalability or
+interface Meta's code needs. When `std` provides an equivalent, we move
+folly and its users to the standard one and keep the folly name only as
+long as users need it.
 
 Performance concerns permeate much of Folly, sometimes leading to
 designs that are more idiosyncratic than they would otherwise be (see
@@ -44,32 +44,29 @@ in those namespaces.
 
 # Physical Design
 
-At the top level Folly uses the classic "stuttering" scheme
-`folly/folly` used by Boost and others. The first directory serves as
-an installation root of the library (with possible versioning a la
-`folly-1.0/`), and the second is to distinguish the library when
-including files, e.g. `#include <folly/FBString.h>`.
+The sources live in the `folly/` directory, so headers are included
+with the library name as a prefix, e.g. `#include <folly/FBString.h>`.
 
 The directory structure is flat (mimicking the namespace structure),
 i.e. we don't have an elaborate directory hierarchy (it is possible
 this will change in future versions). The subdirectory `experimental`
-contains files that are used inside folly and possibly at Facebook but
+contains files that are used inside folly and possibly at Meta but
 not considered stable enough for client use. Your code should not use
 files in `folly/experimental` lest it may break when you update Folly.
 
-The `folly/folly/test` subdirectory includes the unittests for all
+The `folly/test` subdirectory includes the unittests for all
 components, usually named `ComponentXyzTest.cpp` for each
-`ComponentXyz.*`. The `folly/folly/docs` directory contains
+`ComponentXyz.*`. The `folly/docs` directory contains
 documentation.
 
 # What's in it?
 
 Because of folly's fairly flat structure, the best way to see what's in it
-is to look at the headers in [top level `folly/` directory](https://github.com/facebook/folly/tree/main/folly). You can also
+is to look at the headers in [top level `folly/` directory](https://github.com/meta/folly/tree/main/folly). You can also
 check the [`docs` folder](folly/docs) for documentation, starting with the
 [overview](folly/docs/Overview.md).
 
-Folly is published on GitHub at https://github.com/facebook/folly.
+Folly is published on GitHub at https://github.com/meta/folly.
 
 # Build Notes
 
@@ -86,7 +83,7 @@ and Linux (on the latest Ubuntu LTS release or newer.)
 The CMake build fetches any dependency it cannot find installed, so a clone and
 two commands are enough:
 
-    git clone https://github.com/facebook/folly
+    git clone https://github.com/meta/folly
     cd folly
     cmake -B _build
     cmake --build _build
@@ -97,11 +94,21 @@ packages first:
     sudo build/fbcode_builder/getdeps.py install-system-deps --recursive
 
 Tests are not part of the `all` target. Configure with `-DBUILD_TESTS=ON` to
-build them, which also fetches googletest if it is not installed:
+build them, which also fetches googletest and gflags if they are not installed
+(the library itself uses gflags only if it is installed):
 
     cmake -B _build -DBUILD_TESTS=ON
     cmake --build _build
     (cd _build && ctest)
+
+Whether folly uses gflags is decided when folly is built and recorded in the
+installed `folly/folly-config.h`; linking gflags into a program later does not
+turn it on. Without gflags, `folly::Init` does not parse command-line flags,
+`folly::gflags::FlagSaver` and `folly::gflags::SetCommandLineOption` do
+nothing, and the `cli` libraries are not built. Declare folly's flags with the
+`FOLLY_GFLAGS_DECLARE_*` macros from `folly/portability/GFlags.h`, not with
+gflags' `DECLARE_*`, which would not match how folly defined them: without
+gflags, for example, a string flag is a `std::string` rather than a reference.
 
 `cmake --install` needs CMake 3.28 or newer once anything has been fetched,
 because fetched dependencies are deliberately left out of what folly installs.
@@ -124,7 +131,7 @@ The settings for folly's cmake build are held in its getdeps manifest `build/fbc
 If on Linux or MacOS (with homebrew installed) you can install system dependencies to save building them:
 
     # Clone the repo
-    git clone https://github.com/facebook/folly
+    git clone https://github.com/meta/folly
     # Install dependencies
     cd folly
     sudo build/fbcode_builder/getdeps.py install-system-deps --recursive
@@ -143,7 +150,7 @@ Some of the dependencies `getdeps.py` uses and installs are:
 ### Build
 
     # Clone the repo
-    git clone https://github.com/facebook/folly
+    git clone https://github.com/meta/folly
     cd folly
     # Build, using system dependencies if available
     python3 build/fbcode_builder/getdeps.py --allow-system-packages build
@@ -182,7 +189,7 @@ Running tests with ctests also works if you cd to the build dir, e.g.
 
 Either build approach works. We test in CI on Ubuntu LTS, and occasionally on other distros.
 
-If you find the set of system packages is not quite right for your chosen distro, you can specify distro version specific overrides in the dependency manifests (e.g. https://github.com/facebook/folly/blob/main/build/fbcode_builder/manifests/boost ). You could probably make it work on most recent Ubuntu/Debian or Fedora/Redhat derived distributions.
+If you find the set of system packages is not quite right for your chosen distro, you can specify distro version specific overrides in the dependency manifests (e.g. https://github.com/meta/folly/blob/main/build/fbcode_builder/manifests/boost ). You could probably make it work on most recent Ubuntu/Debian or Fedora/Redhat derived distributions.
 
 ## Windows (Vcpkg)
 
