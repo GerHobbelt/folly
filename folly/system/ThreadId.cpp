@@ -36,6 +36,12 @@
 
 namespace folly {
 
+uint64_t get_unique_thread_id() {
+  static relaxed_atomic<uint64_t> counter{0};
+  static thread_local uint64_t id{0};
+  return FOLLY_LIKELY(id != 0) ? id : (id = ++counter);
+}
+
 uint64_t getCurrentThreadID() {
 #if defined(__APPLE__)
   return uint64_t(pthread_mach_thread_np(pthread_self()));
@@ -95,7 +101,7 @@ CacheState gCacheState;
 uint64_t getOSThreadID() {
   thread_local std::pair<uint64_t, uint64_t> cache{0, 0};
   auto epoch = CacheState::epoch.load();
-  if (FOLLY_UNLIKELY(epoch != cache.first)) {
+  if (epoch != cache.first) [[unlikely]] {
     cache = {epoch, detail::getOSThreadIDSlow()};
   }
   return cache.second;

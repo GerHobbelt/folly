@@ -2103,7 +2103,6 @@ fb_dirsync_cpp_library(
     exported_deps = [
         "fbsource//third-party/glog:glog",
         ":portability",
-        ":range",
         "//folly/detail:group_varint_detail",
         "//folly/lang:bits",
         "//folly/portability:builtins",
@@ -2598,6 +2597,7 @@ fb_dirsync_cpp_library(
     ] + select({
         "DEFAULT": [
             "debugging/symbolizer/Dwarf.h",
+            "debugging/symbolizer/DwarfCursor.h",
             "debugging/symbolizer/DwarfImpl.h",
             "debugging/symbolizer/DwarfLineNumberVM.h",
             "debugging/symbolizer/DwarfSection.h",

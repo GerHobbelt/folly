@@ -16,6 +16,7 @@
 
 #pragma once
 
+#include <cassert>
 #include <concepts>
 #include <functional>
 #include <iterator>
@@ -27,6 +28,7 @@
 #include <folly/Traits.h>
 #include <folly/Utility.h>
 #include <folly/container/Access.h>
+#include <folly/detail/Iterators.h>
 #include <folly/functional/Invoke.h>
 #include <folly/lang/RValueReferenceWrapper.h>
 
@@ -619,17 +621,10 @@ back_emplace_iterator<Container, implicit_unpack> back_emplacer(Container& c) {
   return back_emplace_iterator<Container, implicit_unpack>(c);
 }
 
+template <typename Container>
+class index_iterator;
+
 namespace detail {
-
-// An accepted way to make operator-> work
-// https://quuxplusone.github.io/blog/2019/02/06/arrow-proxy/
-template <typename Ref>
-struct arrow_proxy {
-  Ref res;
-  Ref* operator->() { return &res; }
-
-  explicit arrow_proxy(Ref* ref) : res(*ref) {}
-};
 
 struct index_iterator_access_at {
   template <typename Container, typename Index>
@@ -644,6 +639,29 @@ struct index_iterator_access_at {
     }
   }
 };
+
+template <typename T>
+using index_iterator_size_type_t = typename std::remove_cv_t<T>::size_type;
+
+template <typename T>
+using index_iterator_difference_type_t =
+    typename std::remove_cv_t<T>::difference_type;
+
+template <typename Container>
+using index_iterator_size_t =
+    detected_or_t<std::size_t, index_iterator_size_type_t, Container>;
+
+template <typename Container>
+using index_iterator_reference_t = decltype(index_iterator_access_at{}(
+    FOLLY_DECLVAL(Container&), index_iterator_size_t<Container>{}));
+
+template <typename Container>
+using index_iterator_facade_t = IteratorFacade<
+    index_iterator<Container>,
+    typename std::remove_const_t<Container>::value_type,
+    std::random_access_iterator_tag,
+    index_iterator_reference_t<Container>,
+    detected_or_t<std::ptrdiff_t, index_iterator_difference_type_t, Container>>;
 
 } // namespace detail
 
@@ -692,38 +710,17 @@ FOLLY_DEFINE_CPO(detail::index_iterator_access_at, index_iterator_access_at)
  **/
 
 template <typename Container>
-class index_iterator {
-  template <typename T>
-  using get_size_type_t = typename std::remove_cv_t<T>::size_type;
-
-  template <typename T>
-  using get_difference_type_t = typename std::remove_cv_t<T>::difference_type;
-
-  template <typename IndexType>
-  constexpr static decltype(auto) get_reference_by_index(
-      Container& container, IndexType index) {
-    return index_iterator_access_at(container, index);
-  }
+class index_iterator : public detail::index_iterator_facade_t<Container> {
+  using facade = detail::index_iterator_facade_t<Container>;
+  friend facade;
 
  public:
   // index iterator specific types
 
   using container_type = Container;
-  using size_type = detected_or_t<std::size_t, get_size_type_t, Container>;
+  using size_type = detail::index_iterator_size_t<Container>;
 
-  // iterator types
-
-  using value_type = typename std::remove_const_t<container_type>::value_type;
-  using iterator_category = std::random_access_iterator_tag;
-  using reference = decltype(get_reference_by_index(
-      FOLLY_DECLVAL(container_type&), size_type{}));
-  using difference_type =
-      detected_or_t<std::ptrdiff_t, get_difference_type_t, Container>;
-
-  using pointer = std::conditional_t<
-      std::is_reference<reference>::value,
-      std::remove_reference_t<reference>*,
-      detail::arrow_proxy<reference>>;
+  using typename facade::difference_type;
 
   static_assert(
       std::is_signed<difference_type>::value, "difference_type must be signed");
@@ -750,119 +747,30 @@ class index_iterator {
   /* implicit */ constexpr index_iterator(index_iterator<OtherContainer> other)
       : container_(other.get_container()), index_(other.get_index()) {}
 
-  // access ---
-
-  constexpr reference operator*() const {
-    return get_reference_by_index(*container_, index_);
-  }
-
-  pointer operator->() const {
-    // It's equivalent to pointer{&**this} but compiler stops
-    // compilation on taking an address of a temporary.
-    // In this case `arrow_proxy` will copy the temporary and there is no
-    // issue.
-    auto&& ref = **this;
-    pointer res{&ref};
-    return res;
-  }
-
-  constexpr reference operator[](difference_type n) const {
-    return *(*this + n);
-  }
-
-  // operator++/--
-
-  constexpr index_iterator& operator++() {
-    ++index_;
-    return *this;
-  }
-
-  constexpr index_iterator operator++(int) {
-    auto tmp = *this;
-    ++*this;
-    return tmp;
-  }
-
-  constexpr index_iterator& operator--() {
-    --index_;
-    return *this;
-  }
-
-  constexpr index_iterator operator--(int) {
-    auto tmp = *this;
-    --*this;
-    return tmp;
-  }
-
-  // operator+/-
-
-  constexpr index_iterator& operator+=(difference_type n) {
-    auto signed_index = static_cast<difference_type>(index_) + n;
-    index_ = static_cast<size_type>(signed_index);
-    return *this;
-  }
-
-  constexpr index_iterator& operator-=(difference_type n) {
-    index_ += -n;
-    return *this;
-  }
-
-  constexpr friend index_iterator operator+(
-      index_iterator x, difference_type n) {
-    return x += n;
-  }
-
-  constexpr friend index_iterator operator+(
-      difference_type n, index_iterator x) {
-    return x + n;
-  }
-
-  constexpr friend index_iterator operator-(
-      index_iterator x, difference_type n) {
-    return x -= n;
-  }
-
-  constexpr friend difference_type operator-(
-      index_iterator x, index_iterator y) {
-    assert(x.container_ == y.container_);
-    return static_cast<difference_type>(x.index_) -
-        static_cast<difference_type>(y.index_);
-  }
-
-  // comparisons
-  friend constexpr bool operator==(
-      const index_iterator& x, const index_iterator& y) {
-    assert(x.container_ == y.container_);
-    return x.index_ == y.index_;
-  }
-
-  friend constexpr bool operator!=(
-      const index_iterator& x, const index_iterator& y) {
-    return !(x == y);
-  }
-
-  friend constexpr bool operator<(
-      const index_iterator& x, const index_iterator& y) {
-    assert(x.container_ == y.container_);
-    return x.index_ < y.index_;
-  }
-
-  friend constexpr bool operator<=(
-      const index_iterator& x, const index_iterator& y) {
-    return !(y < x);
-  }
-
-  friend constexpr bool operator>=(
-      const index_iterator& x, const index_iterator& y) {
-    return !(x < y);
-  }
-
-  friend constexpr bool operator>(
-      const index_iterator& x, const index_iterator& y) {
-    return y < x;
-  }
-
  private:
+  constexpr decltype(auto) dereference() const {
+    return index_iterator_access_at(*container_, index_);
+  }
+
+  constexpr bool equal(const index_iterator& rhs) const {
+    assert(container_ == rhs.container_);
+    return index_ == rhs.index_;
+  }
+
+  constexpr void increment() { ++index_; }
+
+  constexpr void decrement() { --index_; }
+
+  constexpr void advance(difference_type n) {
+    index_ = static_cast<size_type>(static_cast<difference_type>(index_) + n);
+  }
+
+  constexpr difference_type distance_to(const index_iterator& rhs) const {
+    assert(container_ == rhs.container_);
+    return static_cast<difference_type>(rhs.index_) -
+        static_cast<difference_type>(index_);
+  }
+
   container_type* container_ = nullptr;
   size_type index_ = 0;
 };
@@ -871,28 +779,44 @@ class index_iterator {
 //
 //  Like std::reverse_iterator, but trivial to destroy/copy when Iterator is.
 template <typename Iterator>
-class reverse_iterator {
+class reverse_iterator;
+
+namespace detail {
+
+template <typename Iterator>
+using reverse_iterator_facade_t = IteratorFacade<
+    reverse_iterator<Iterator>,
+    std::iter_value_t<Iterator>,
+    folly::conditional_t<
+        std::random_access_iterator<Iterator>,
+        std::random_access_iterator_tag,
+        std::bidirectional_iterator_tag>,
+    std::iter_reference_t<Iterator>,
+    std::iter_difference_t<Iterator>>;
+
+} // namespace detail
+
+template <typename Iterator>
+class reverse_iterator : public detail::reverse_iterator_facade_t<Iterator> {
   static_assert(std::bidirectional_iterator<Iterator>);
+
+  using facade = detail::reverse_iterator_facade_t<Iterator>;
+  friend facade;
 
  public:
   // types ----------------------------
   using iterator_type = Iterator;
-  // iterator concept cannot reuse iterator category, there
-  // are corner cases.
-  using iterator_category = std::conditional_t<
+  // To fully support std::ranges, these override the facade's: ranges
+  // iterators (e.g. iota_view's) can have a weaker category than concept.
+  using iterator_category = folly::conditional_t<
       std::derived_from<
           iterator_category_t<Iterator>,
           std::random_access_iterator_tag>,
       std::random_access_iterator_tag,
       iterator_category_t<Iterator>>;
-  using iterator_concept = std::conditional_t<
-      std::random_access_iterator<Iterator>,
-      std::random_access_iterator_tag,
-      std::bidirectional_iterator_tag>;
-  using value_type = std::iter_value_t<Iterator>;
-  using difference_type = std::iter_difference_t<Iterator>;
+  using iterator_concept = typename facade::iterator_category;
+  using typename facade::difference_type;
   using pointer = typename std::iterator_traits<Iterator>::pointer;
-  using reference = std::iter_reference_t<Iterator>;
 
   // constructors ----------------------
   reverse_iterator() = default;
@@ -919,11 +843,6 @@ class reverse_iterator {
 
   constexpr Iterator base() const { return current; }
 
-  constexpr reference operator*() const {
-    auto tmp = current;
-    return *--tmp;
-  }
-
   constexpr pointer operator->() const
     requires(
         std::is_pointer_v<Iterator> ||
@@ -936,108 +855,6 @@ class reverse_iterator {
     } else {
       return tmp.operator->();
     }
-  }
-
-  constexpr reference operator[](difference_type n) const {
-    return *(*this + n);
-  }
-
-  // + / -  -----------------------------
-
-  constexpr reverse_iterator& operator++() {
-    --current;
-    return *this;
-  }
-
-  constexpr reverse_iterator operator++(int) {
-    auto tmp = *this;
-    ++*this;
-    return tmp;
-  }
-
-  constexpr reverse_iterator& operator--() {
-    ++current;
-    return *this;
-  }
-
-  constexpr reverse_iterator operator--(int) {
-    auto tmp = *this;
-    --*this;
-    return tmp;
-  }
-
-  constexpr reverse_iterator operator+(difference_type n) const {
-    auto tmp = *this;
-    tmp += n;
-    return tmp;
-  }
-
-  friend constexpr reverse_iterator operator+(
-      difference_type n, const reverse_iterator& x) {
-    return x + n;
-  }
-
-  constexpr reverse_iterator& operator+=(difference_type n) {
-    current -= n;
-    return *this;
-  }
-
-  constexpr reverse_iterator operator-(difference_type n) const {
-    return *this + -n;
-  }
-
-  constexpr reverse_iterator& operator-=(difference_type n) {
-    return *this += -n;
-  }
-
-  template <std::sized_sentinel_for<Iterator> IteratorR>
-  friend constexpr auto operator-(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return current_of(y) - x.current;
-  }
-
-  // ordering -----------------------
-
-  bool operator==(const reverse_iterator&) const = default;
-
-  template <std::equality_comparable_with<Iterator> IteratorR>
-  friend constexpr bool operator==(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return x.current == current_of(y);
-  }
-
-  //  ordering is reversed, and not every iterator that has < also has <=>
-
-  template <typename IteratorR>
-  friend constexpr auto operator<=>(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y)
-    requires std::three_way_comparable_with<Iterator, IteratorR>
-  {
-    return current_of(y) <=> x.current;
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator<(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return x.current > current_of(y);
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator>(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return y < x;
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator<=(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return !(y < x);
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator>=(
-      const reverse_iterator& x, const reverse_iterator<IteratorR>& y) {
-    return !(x < y);
   }
 
   // ranges hooks -----------------------
@@ -1070,6 +887,25 @@ class reverse_iterator {
   template <typename IteratorY>
   friend class reverse_iterator;
 
+  constexpr decltype(auto) dereference() const {
+    auto tmp = current;
+    return *--tmp;
+  }
+
+  constexpr bool equal(const reverse_iterator& rhs) const {
+    return current == rhs.current;
+  }
+
+  constexpr void increment() { --current; }
+
+  constexpr void decrement() { ++current; }
+
+  constexpr void advance(difference_type n) { current -= n; }
+
+  constexpr difference_type distance_to(const reverse_iterator& rhs) const {
+    return current - rhs.current;
+  }
+
   // CWG1699 - on gcc can't do y.current in a hidden friend function.
   template <typename IteratorY>
   static constexpr const IteratorY& current_of(
@@ -1083,19 +919,37 @@ class reverse_iterator {
 //  Wraps Iterator into a distinct type, like libstdc++'s __normal_iterator.
 //  Tag distinguishes wrappers of the same Iterator.
 template <typename Iterator, typename Tag>
-class wrap_iterator {
+class wrap_iterator;
+
+namespace detail {
+
+template <typename Iterator, typename Tag>
+using wrap_iterator_facade_t = IteratorFacade<
+    wrap_iterator<Iterator, Tag>,
+    std::iter_value_t<Iterator>,
+    iterator_concept_t<Iterator>,
+    std::iter_reference_t<Iterator>,
+    std::iter_difference_t<Iterator>>;
+
+} // namespace detail
+
+template <typename Iterator, typename Tag>
+class wrap_iterator : public detail::wrap_iterator_facade_t<Iterator, Tag> {
   // input iterators are not supported for now
   static_assert(std::forward_iterator<Iterator>);
+
+  using facade = detail::wrap_iterator_facade_t<Iterator, Tag>;
+  friend facade;
 
  public:
   // types ----------------------------
   using iterator_type = Iterator;
+  // To fully support std::ranges, these override the facade's: ranges
+  // iterators (e.g. iota_view's) can have a weaker category than concept.
   using iterator_category = iterator_category_t<Iterator>;
   using iterator_concept = iterator_concept_t<Iterator>;
-  using value_type = std::iter_value_t<Iterator>;
-  using difference_type = std::iter_difference_t<Iterator>;
+  using typename facade::difference_type;
   using pointer = typename std::iterator_traits<Iterator>::pointer;
-  using reference = std::iter_reference_t<Iterator>;
 
   // constructors ----------------------
   wrap_iterator() = default;
@@ -1114,8 +968,6 @@ class wrap_iterator {
 
   constexpr const Iterator& base() const noexcept { return current_; }
 
-  constexpr reference operator*() const { return *current_; }
-
   constexpr pointer operator->() const
     requires(
         std::is_pointer_v<Iterator> ||
@@ -1126,123 +978,6 @@ class wrap_iterator {
     } else {
       return current_.operator->();
     }
-  }
-
-  constexpr reference operator[](difference_type n) const
-    requires std::random_access_iterator<Iterator>
-  {
-    return current_[n];
-  }
-
-  // + / -  -----------------------------
-
-  constexpr wrap_iterator& operator++() {
-    ++current_;
-    return *this;
-  }
-
-  constexpr wrap_iterator operator++(int) {
-    auto tmp = *this;
-    ++*this;
-    return tmp;
-  }
-
-  constexpr wrap_iterator& operator--()
-    requires std::bidirectional_iterator<Iterator>
-  {
-    --current_;
-    return *this;
-  }
-
-  constexpr wrap_iterator operator--(int)
-    requires std::bidirectional_iterator<Iterator>
-  {
-    auto tmp = *this;
-    --*this;
-    return tmp;
-  }
-
-  constexpr wrap_iterator& operator+=(difference_type n)
-    requires std::random_access_iterator<Iterator>
-  {
-    current_ += n;
-    return *this;
-  }
-
-  constexpr wrap_iterator& operator-=(difference_type n)
-    requires std::random_access_iterator<Iterator>
-  {
-    current_ -= n;
-    return *this;
-  }
-
-  constexpr wrap_iterator operator+(difference_type n) const
-    requires std::random_access_iterator<Iterator>
-  {
-    auto tmp = *this;
-    tmp += n;
-    return tmp;
-  }
-
-  friend constexpr wrap_iterator operator+(
-      difference_type n, const wrap_iterator& x)
-    requires std::random_access_iterator<Iterator>
-  {
-    return x + n;
-  }
-
-  constexpr wrap_iterator operator-(difference_type n) const
-    requires std::random_access_iterator<Iterator>
-  {
-    auto tmp = *this;
-    tmp -= n;
-    return tmp;
-  }
-
-  template <std::sized_sentinel_for<Iterator> IteratorR>
-  friend constexpr auto operator-(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return x.current_ - y.base();
-  }
-
-  // ordering -----------------------
-
-  bool operator==(const wrap_iterator&) const = default;
-
-  template <std::equality_comparable_with<Iterator> IteratorR>
-  friend constexpr bool operator==(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return x.current_ == y.base();
-  }
-
-  template <std::three_way_comparable_with<Iterator> IteratorR>
-  friend constexpr auto operator<=>(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return x.current_ <=> y.base();
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator<(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return x.current_ < y.base();
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator>(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return y < x;
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator<=(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return !(y < x);
-  }
-
-  template <std::totally_ordered_with<Iterator> IteratorR>
-  friend constexpr bool operator>=(
-      const wrap_iterator& x, const wrap_iterator<IteratorR, Tag>& y) {
-    return !(x < y);
   }
 
   // ranges hooks -----------------------
@@ -1261,18 +996,23 @@ class wrap_iterator {
   }
 
  private:
+  constexpr decltype(auto) dereference() const { return *current_; }
+
+  constexpr bool equal(const wrap_iterator& rhs) const {
+    return current_ == rhs.current_;
+  }
+
+  constexpr void increment() { ++current_; }
+
+  constexpr void decrement() { --current_; }
+
+  constexpr void advance(difference_type n) { current_ += n; }
+
+  constexpr difference_type distance_to(const wrap_iterator& rhs) const {
+    return rhs.current_ - current_;
+  }
+
   Iterator current_{};
 };
 
 } // namespace folly
-
-namespace std {
-
-// required by std ranges
-template <typename Iterator1, typename Iterator2>
-  requires(!sized_sentinel_for<Iterator1, Iterator2>)
-inline constexpr bool disable_sized_sentinel_for<
-    folly::reverse_iterator<Iterator1>,
-    folly::reverse_iterator<Iterator2>> = true;
-
-} // namespace std
