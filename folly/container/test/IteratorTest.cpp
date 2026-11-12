@@ -22,7 +22,9 @@
 #include <concepts>
 #include <cstddef>
 #include <deque>
+#include <forward_list>
 #include <functional>
+#include <istream>
 #include <iterator>
 #include <list>
 #include <map>
@@ -63,6 +65,51 @@ TEST_F(IteratorTest, iterator_category_t) {
           folly::iterator_category_t<
               std::iterator<std::input_iterator_tag, int>>,
           std::output_iterator_tag>));
+}
+
+TEST_F(IteratorTest, iterator_concept_t) {
+  auto ints_iota = std::views::iota(0, 1);
+  using iota_iterator = decltype(ints_iota.begin());
+  using istream_iterator = std::ranges::iterator_t<
+      std::ranges::basic_istream_view<int, char, std::char_traits<char>>>;
+
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<int*>,
+          std::contiguous_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<const int*>,
+          std::contiguous_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<std::vector<int>::iterator>,
+          std::contiguous_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<std::reverse_iterator<int*>>,
+          std::random_access_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<folly::reverse_iterator<int*>>,
+          std::random_access_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<iota_iterator>,
+          std::random_access_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<std::list<int>::iterator>,
+          std::bidirectional_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<istream_iterator>,
+          std::input_iterator_tag>));
+  EXPECT_TRUE(( //
+      std::is_same_v<
+          folly::iterator_concept_t<
+              std::iterator<std::forward_iterator_tag, int>>,
+          std::forward_iterator_tag>));
 }
 
 TEST_F(IteratorTest, iterator_category_matches_v) {
@@ -972,73 +1019,18 @@ TEST(IndexIterator, NoOperatorIntegration) {
   ASSERT_EQ((std::pair{2, 5}), cit[1]);
   ASSERT_EQ((std::pair{3, 6}), cit[2]);
 }
-// reverse_iterator -------------
+// iterator adaptor test utilities -------------
 
-namespace reverse_iterator_type_tests {
+namespace iterator_test_utils {
 namespace {
 
-template <typename Iter>
-concept has_arrow = requires(const Iter i) { i.operator->(); };
-
-template <typename Iter>
-void validate_traits_against_std_type() {
-  using folly_rev = folly::reverse_iterator<Iter>;
-  using std_rev = std::reverse_iterator<Iter>;
-
-  static_assert(
-      std::same_as<
-          typename folly_rev::iterator_type,
-          typename std_rev::iterator_type>);
-  static_assert(
-      std::same_as<
-          typename folly_rev::iterator_category,
-          typename std_rev::iterator_category>);
-  static_assert(
-      std::same_as<
-          typename folly_rev::iterator_concept,
-          typename std_rev::iterator_concept>);
-  static_assert(
-      std::same_as<
-          typename folly_rev::value_type,
-          typename std_rev::value_type>);
-  static_assert(
-      std::same_as<
-          typename folly_rev::difference_type,
-          typename std_rev::difference_type>);
-  static_assert(
-      std::same_as<typename folly_rev::pointer, typename std_rev::pointer>);
-  static_assert(
-      std::same_as<typename folly_rev::reference, typename std_rev::reference>);
-  static_assert(has_arrow<folly_rev> == has_arrow<std_rev>);
-  static_assert(
-      std::sized_sentinel_for<folly_rev, folly_rev> ==
-      std::sized_sentinel_for<std_rev, std_rev>);
-  static_assert(
-      std::three_way_comparable<folly_rev> ==
-      std::three_way_comparable<std_rev>);
-  static_assert(
-      std::totally_ordered<folly_rev> == std::totally_ordered<std_rev>);
-  static_assert(
-      std::same_as<
-          std::iter_rvalue_reference_t<folly_rev>,
-          std::iter_rvalue_reference_t<std_rev>>);
-  static_assert(
-      std::bidirectional_iterator<folly_rev> ==
-      std::bidirectional_iterator<std_rev>);
-  static_assert(
-      std::random_access_iterator<folly_rev> ==
-      std::random_access_iterator<std_rev>);
-  static_assert(
-      std::contiguous_iterator<folly_rev> == std::contiguous_iterator<std_rev>);
-}
-
-struct recursive_node {
-  using reverse_iterator = folly::reverse_iterator<recursive_node*>;
+template <typename It>
+concept has_arrow = std::is_pointer_v<It> || requires(const It i) {
+  i.operator->();
 };
 
-} // namespace
-
-TEST(ReverseIterator, Types) {
+template <typename F>
+void for_each_interesting_iterator_type(F f) {
   std::vector<int> ints;
   std::list<int> ints_list;
 
@@ -1047,24 +1039,223 @@ TEST(ReverseIterator, Types) {
   auto ints_filtered =
       ints_list | std::views::filter([](int i) { return i > 0; });
 
-  validate_traits_against_std_type<int*>();
-  validate_traits_against_std_type<const int*>();
-  validate_traits_against_std_type<std::array<int, 4>::iterator>();
-  validate_traits_against_std_type<std::vector<int>::iterator>();
-  validate_traits_against_std_type<std::vector<int>::const_iterator>();
-  validate_traits_against_std_type<std::vector<bool>::iterator>();
-  validate_traits_against_std_type<std::deque<int>::iterator>();
-  validate_traits_against_std_type<std::list<int>::iterator>();
-  validate_traits_against_std_type<std::set<int>::iterator>();
-  validate_traits_against_std_type<std::map<int, int>::iterator>();
-  validate_traits_against_std_type<std::string::iterator>();
-  validate_traits_against_std_type<std::string_view::iterator>();
-  validate_traits_against_std_type<std::span<int>::iterator>();
-  validate_traits_against_std_type<std::reverse_iterator<int*>>();
-  validate_traits_against_std_type<folly::index_iterator<std::vector<int>>>();
-  validate_traits_against_std_type<decltype(ints_iota.begin())>();
-  validate_traits_against_std_type<decltype(ints_transformed.begin())>();
-  validate_traits_against_std_type<decltype(ints_filtered.begin())>();
+  f(folly::tag<int*>);
+  f(folly::tag<const int*>);
+  f(folly::tag<std::array<int, 4>::iterator>);
+  f(folly::tag<std::vector<int>::iterator>);
+  f(folly::tag<std::vector<int>::const_iterator>);
+  f(folly::tag<std::vector<bool>::iterator>);
+  f(folly::tag<std::deque<int>::iterator>);
+  f(folly::tag<std::list<int>::iterator>);
+  f(folly::tag<std::set<int>::iterator>);
+  f(folly::tag<std::map<int, int>::iterator>);
+  f(folly::tag<std::string::iterator>);
+  f(folly::tag<std::string_view::iterator>);
+  f(folly::tag<std::span<int>::iterator>);
+  f(folly::tag<std::reverse_iterator<int*>>);
+  f(folly::tag<folly::reverse_iterator<int*>>);
+  f(folly::tag<folly::index_iterator<std::vector<int>>>);
+  f(folly::tag<decltype(ints_iota.begin())>);
+  f(folly::tag<decltype(ints_transformed.begin())>);
+  f(folly::tag<decltype(ints_filtered.begin())>);
+}
+
+template <typename It, typename Reference>
+constexpr void check_traits_match() {
+  static_assert(
+      std::same_as<
+          folly::iterator_concept_t<It>,
+          folly::iterator_concept_t<Reference>>);
+  static_assert(
+      std::same_as<
+          folly::iterator_category_t<It>,
+          folly::iterator_category_t<Reference>>);
+  static_assert(
+      std::same_as<std::iter_value_t<It>, std::iter_value_t<Reference>>);
+  static_assert(
+      std::same_as<
+          std::iter_difference_t<It>,
+          std::iter_difference_t<Reference>>);
+  static_assert(
+      std::same_as<
+          typename std::iterator_traits<It>::pointer,
+          typename std::iterator_traits<Reference>::pointer>);
+  static_assert(
+      std::
+          same_as<std::iter_reference_t<It>, std::iter_reference_t<Reference>>);
+  static_assert(
+      std::same_as<
+          std::iter_rvalue_reference_t<It>,
+          std::iter_rvalue_reference_t<Reference>>);
+  static_assert(has_arrow<It> == has_arrow<Reference>);
+  static_assert(
+      std::sized_sentinel_for<It, It> ==
+      std::sized_sentinel_for<Reference, Reference>);
+  static_assert(
+      std::three_way_comparable<It> == std::three_way_comparable<Reference>);
+  static_assert(std::totally_ordered<It> == std::totally_ordered<Reference>);
+  static_assert(std::forward_iterator<It> == std::forward_iterator<Reference>);
+  static_assert(
+      std::bidirectional_iterator<It> ==
+      std::bidirectional_iterator<Reference>);
+  static_assert(
+      std::random_access_iterator<It> ==
+      std::random_access_iterator<Reference>);
+  static_assert(
+      std::contiguous_iterator<It> == std::contiguous_iterator<Reference>);
+}
+
+template <typename A, typename B>
+constexpr bool same_referent(A&& a, B&& b) {
+  if constexpr (
+      std::is_lvalue_reference_v<A> && std::is_lvalue_reference_v<B>) {
+    return std::addressof(a) == std::addressof(b);
+  } else {
+    return a == b;
+  }
+}
+
+// NOLINTBEGIN(performance-unnecessary-value-param)
+
+// *, -> and std::to_address of it, and it[k] for random access
+template <typename It, typename Ref>
+constexpr bool same_access(It it, Ref ref, Ref ref_last) {
+  if (!same_referent(*it, *ref)) {
+    return false;
+  }
+  if constexpr (
+      has_arrow<Ref> &&
+      std::is_lvalue_reference_v<std::iter_reference_t<Ref>>) {
+    if (it.operator->() != std::addressof(*ref)) {
+      return false;
+    }
+  }
+  if constexpr (std::contiguous_iterator<Ref>) {
+    if (std::to_address(it) != std::to_address(ref)) {
+      return false;
+    }
+  }
+  if constexpr (std::random_access_iterator<Ref>) {
+    for (std::iter_difference_t<Ref> k = 0; k != ref_last - ref; ++k) {
+      if (!same_referent(it[k], ref[k])) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// ++, it++, --, it--, then + n, n +, += n, - n, -= n, where n is the size
+template <typename It, typename Ref>
+constexpr bool same_arithmetic(It first, Ref ref_first, Ref ref_last) {
+  const auto same = [&](It it, Ref ref) {
+    return std::ranges::distance(first, it) ==
+        std::ranges::distance(ref_first, ref) &&
+        (ref == ref_last || *it == *ref);
+  };
+
+  It it = first;
+  Ref ref = ref_first;
+
+  // each step checks what the operator returned and where it left `it`
+  if (!same(++it, ++ref) || !same(it, ref)) {
+    return false;
+  }
+  if (!same(it++, ref++) || !same(it, ref)) {
+    return false;
+  }
+  if constexpr (std::bidirectional_iterator<Ref>) {
+    if (!same(--it, --ref) || !same(it, ref)) {
+      return false;
+    }
+    if (!same(it--, ref--) || !same(it, ref)) {
+      return false;
+    }
+  }
+  if constexpr (std::random_access_iterator<Ref>) {
+    const auto n = ref_last - ref_first;
+    if (!same(it + n, ref + n) || !same(it, ref)) {
+      return false;
+    }
+    if (!same(n + it, n + ref) || !same(it, ref)) {
+      return false;
+    }
+    if (!same(it += n, ref += n) || !same(it, ref)) {
+      return false;
+    }
+    if (!same(it - n, ref - n) || !same(it, ref)) {
+      return false;
+    }
+    if (!same(it -= n, ref -= n) || !same(it, ref)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// last - first, and between It and It2 (e.g. const): last - first2 and back
+template <typename It, typename It2, typename Ref>
+constexpr bool same_differences(
+    It first, It last, It2 first2, Ref ref_first, Ref ref_last) {
+  return last - first == ref_last - ref_first &&
+      first - last == ref_first - ref_last &&
+      last - first2 == ref_last - ref_first &&
+      first2 - last == ref_first - ref_last;
+}
+
+// every comparison between lo and hi, which may be different types
+template <typename It, typename It2, typename Ref>
+constexpr bool same_comparisons(It lo, It2 hi, Ref ref_lo, Ref ref_hi) {
+  if ((lo == lo) != (ref_lo == ref_lo) || (lo == hi) != (ref_lo == ref_hi) ||
+      (lo != hi) != (ref_lo != ref_hi)) {
+    return false;
+  }
+  if constexpr (std::totally_ordered<Ref>) {
+    if ((lo < hi) != (ref_lo < ref_hi) || (hi < lo) != (ref_hi < ref_lo) ||
+        (hi > lo) != (ref_hi > ref_lo) || (lo > hi) != (ref_lo > ref_hi) ||
+        (lo <= hi) != (ref_lo <= ref_hi) || (hi <= lo) != (ref_hi <= ref_lo) ||
+        (hi >= lo) != (ref_hi >= ref_lo) || (lo >= hi) != (ref_lo >= ref_hi)) {
+      return false;
+    }
+  }
+  if constexpr (std::three_way_comparable<Ref>) {
+    if ((lo <=> hi) != (ref_lo <=> ref_hi) ||
+        (hi <=> lo) != (ref_hi <=> ref_lo) ||
+        (lo <=> lo) != (ref_lo <=> ref_lo)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// NOLINTEND(performance-unnecessary-value-param)
+
+} // namespace
+} // namespace iterator_test_utils
+
+// reverse_iterator -------------
+
+namespace reverse_iterator_type_tests {
+namespace {
+
+using namespace iterator_test_utils;
+
+struct recursive_node {
+  using reverse_iterator = folly::reverse_iterator<recursive_node*>;
+};
+
+} // namespace
+
+TEST(ReverseIterator, Types) {
+  for_each_interesting_iterator_type([]<typename Iter>(folly::tag_t<Iter>) {
+    check_traits_match<
+        folly::reverse_iterator<Iter>,
+        std::reverse_iterator<Iter>>();
+    static_assert(
+        std::same_as<
+            typename folly::reverse_iterator<Iter>::iterator_type,
+            Iter>);
+  });
 }
 
 TEST(ReverseIterator, ConstructionAndAssignment) {
@@ -1134,39 +1325,14 @@ TEST(ReverseIterator, ConstructionAndAssignment) {
 
 TEST(ReverseIterator, Access) {
   constexpr auto checks = [] {
+    using rev = folly::reverse_iterator<int*>;
+    using std_rev = std::reverse_iterator<int*>;
+
     int ints[] = {1, 2, 3};
-    const folly::reverse_iterator<int*> it{std::end(ints)};
-
-    static_assert(std::same_as<decltype(*it), int&>);
-    static_assert(std::same_as<decltype(it[0]), int&>);
-
-    if (&*it != &ints[2]) {
-      return false;
-    }
-    if (std::to_address(it) != &ints[2]) {
-      return false;
-    }
-    if (*it != ints[2]) {
-      return false;
-    }
-    if (&it[0] != &ints[2]) {
-      return false;
-    }
-    if (&it[2] != &ints[0]) {
-      return false;
-    }
-
-    *it = 7;
-    if (ints[2] != 7) {
-      return false;
-    }
-
-    it[2] = 8;
-    if (ints[0] != 8) {
-      return false;
-    }
-
-    return true;
+    return same_access(
+        rev{std::end(ints)},
+        std_rev{std::end(ints)},
+        std_rev{std::begin(ints)});
   };
   static_assert(checks());
   EXPECT_TRUE(checks());
@@ -1175,109 +1341,52 @@ TEST(ReverseIterator, Access) {
     std::list<std::string> strs = {"a", "bc"};
     const folly::reverse_iterator<std::list<std::string>::iterator> it{
         strs.end()};
-
-    static_assert(std::same_as<decltype(*it), std::string&>);
-    EXPECT_EQ(&strs.back(), std::to_address(it));
-    EXPECT_EQ(&strs.back(), it.operator->());
-    EXPECT_EQ(2u, it->size());
-
-    it->push_back('z');
-    EXPECT_EQ("bcz", strs.back());
+    EXPECT_TRUE(same_access(it, strs.rbegin(), strs.rend()));
   }
 
   {
     std::vector<bool> bits = {false, true};
     const folly::reverse_iterator<std::vector<bool>::iterator> it{bits.end()};
-
-    static_assert(std::same_as<decltype(*it), std::vector<bool>::reference>);
-    static_assert(std::same_as<decltype(it[0]), std::vector<bool>::reference>);
-    EXPECT_EQ(bits[1], *it);
-    EXPECT_EQ(bits[0], it[1]);
-
-    *it = false;
-    EXPECT_FALSE(bits[1]);
-
-    it[1] = true;
-    EXPECT_TRUE(bits[0]);
+    EXPECT_TRUE(same_access(it, bits.rbegin(), bits.rend()));
   }
 }
 
 TEST(ReverseIterator, Arithmetic) {
   constexpr auto checks = [] {
     using rev = folly::reverse_iterator<int*>;
+    using crev = folly::reverse_iterator<const int*>;
+    using std_rev = std::reverse_iterator<int*>;
 
     int ints[] = {1, 2, 3};
-    int* const first = std::begin(ints);
-    int* const last = std::end(ints);
-
-    rev it{last};
-
-    // each step checks what the operator returned and where it left `it`
-    if ((++it).base() != last - 1 || it.base() != last - 1) {
-      return false;
-    }
-    if ((it++).base() != last - 1 || it.base() != last - 2) {
-      return false;
-    }
-    if ((--it).base() != last - 1 || it.base() != last - 1) {
-      return false;
-    }
-    if ((it--).base() != last - 1 || it.base() != last) {
-      return false;
-    }
-
-    if ((it + 3).base() != first || it.base() != last) {
-      return false;
-    }
-    if ((3 + it).base() != first || it.base() != last) {
-      return false;
-    }
-    if ((it += 3).base() != first || it.base() != first) {
-      return false;
-    }
-    if ((it - 3).base() != last || it.base() != first) {
-      return false;
-    }
-    if ((it -= 3).base() != last || it.base() != last) {
-      return false;
-    }
-
-    if (rev{first} - rev{last} != 3) {
-      return false;
-    }
-
-    const folly::reverse_iterator<const int*> const_rbegin{last};
-    if (rev{first} - const_rbegin != 3) {
-      return false;
-    }
-    if (const_rbegin - rev{first} != -3) {
-      return false;
-    }
+    const rev rbegin{std::end(ints)};
+    const rev rend{std::begin(ints)};
+    const std_rev ref_rbegin{std::end(ints)};
+    const std_rev ref_rend{std::begin(ints)};
 
     auto ints_iota = std::views::iota(0, 3);
-    folly::reverse_iterator<decltype(ints_iota.begin())> iota_it{
-        ints_iota.end()};
-    if (*iota_it != 2 || *++iota_it != 1 || iota_it[1] != 0) {
-      return false;
-    }
+    using iota_it = decltype(ints_iota.begin());
 
-    return true;
+    return same_arithmetic(rbegin, ref_rbegin, ref_rend) &&
+        same_differences(rbegin, rend, crev{rbegin}, ref_rbegin, ref_rend) &&
+        same_arithmetic(
+               folly::reverse_iterator<iota_it>{ints_iota.end()},
+               std::reverse_iterator<iota_it>{ints_iota.end()},
+               std::reverse_iterator<iota_it>{ints_iota.begin()});
   };
   static_assert(checks());
   EXPECT_TRUE(checks());
 
   {
+    using rev = folly::reverse_iterator<std::vector<int>::iterator>;
+    using crev = folly::reverse_iterator<std::vector<int>::const_iterator>;
+
     std::vector<int> vec = {1, 2, 3};
-    const folly::reverse_iterator<std::vector<int>::iterator> vec_rend{
-        vec.begin()};
-    const folly::reverse_iterator<std::vector<int>::const_iterator> vec_rbegin{
-        vec.cend()};
-
-    EXPECT_EQ(3, vec_rend - vec_rbegin);
-
-    using rev_list = folly::reverse_iterator<std::list<int>::iterator>;
-    static_assert(std::sentinel_for<rev_list, rev_list>);
-    static_assert(!std::sized_sentinel_for<rev_list, rev_list>);
+    EXPECT_TRUE(same_differences(
+        rev{vec.end()},
+        rev{vec.begin()},
+        crev{vec.cend()},
+        vec.rbegin(),
+        vec.rend()));
   }
 }
 
@@ -1287,29 +1396,21 @@ TEST(ReverseIterator, Comparisons) {
 
   static_assert(std::totally_ordered_with<rev, crev>);
 
-  static constexpr auto validate = [](const auto& lo, const auto& hi) {
-    return lo == lo && !(lo == hi) && lo != hi && //
-        lo < hi && !(hi < lo) && hi > lo && !(lo > hi) && //
-        lo <= hi && !(hi <= lo) && hi >= lo && !(lo >= hi) && //
-        (lo <=> hi) == std::strong_ordering::less &&
-        (hi <=> lo) == std::strong_ordering::greater &&
-        (lo <=> lo) == std::strong_ordering::equal;
-  };
-
-  // reverse iteration runs rbegin -> rend, so rbegin has to order first even
-  // though its base is the larger pointer
   static constexpr int ints[] = {1, 2, 3};
-  constexpr crev rbegin{std::end(ints)};
-  constexpr crev rend{std::begin(ints)};
-
-  static_assert(rbegin < rend);
-  static_assert(validate(rbegin, rend));
-  EXPECT_TRUE(validate(rbegin, rend));
+  static_assert(same_comparisons(
+      crev{std::end(ints)},
+      crev{std::begin(ints)},
+      std::reverse_iterator{std::end(ints)},
+      std::reverse_iterator{std::begin(ints)}));
 
   // mismatched types need a mutable array, so they need their own scope
   constexpr auto mixed = [] {
     int mut[] = {1, 2, 3};
-    return validate(rev{std::end(mut)}, crev{std::begin(mut)});
+    return same_comparisons(
+        rev{std::end(mut)},
+        crev{std::begin(mut)},
+        std::reverse_iterator{std::end(mut)},
+        std::reverse_iterator{std::begin(mut)});
   };
   static_assert(mixed());
   EXPECT_TRUE(mixed());
@@ -1353,3 +1454,231 @@ TEST(ReverseIterator, IncompleteValueType) {
 }
 
 } // namespace reverse_iterator_type_tests
+
+// wrap_iterator -------------
+
+namespace wrap_iterator_type_tests {
+namespace {
+
+using namespace iterator_test_utils;
+
+struct tag {};
+struct other_tag {};
+
+struct recursive_node {
+  using iterator = folly::wrap_iterator<recursive_node*, recursive_node>;
+};
+
+} // namespace
+
+TEST(WrapIterator, Types) {
+  for_each_interesting_iterator_type([]<typename Iter>(folly::tag_t<Iter>) {
+    check_traits_match<folly::wrap_iterator<Iter, tag>, Iter>();
+    static_assert(
+        std::same_as<
+            typename folly::wrap_iterator<Iter, tag>::iterator_type,
+            Iter>);
+  });
+}
+
+TEST(WrapIterator, ConstructionAndAssignment) {
+  using wrap = folly::wrap_iterator<int*, tag>;
+  using cwrap = folly::wrap_iterator<const int*, tag>;
+
+  static_assert(std::is_trivially_copy_constructible_v<wrap>);
+  static_assert(std::is_trivially_destructible_v<wrap>);
+
+  static_assert(!std::is_convertible_v<int*, wrap>);
+  static_assert(!std::is_convertible_v<wrap, int*>);
+  static_assert(std::is_constructible_v<int*, wrap>);
+  static_assert(std::is_constructible_v<const int*, wrap>);
+  static_assert(!std::is_constructible_v<int*, cwrap>);
+  static_assert(std::is_convertible_v<wrap, cwrap>);
+  static_assert(!std::is_convertible_v<cwrap, wrap>);
+  static_assert(!std::is_assignable_v<wrap&, cwrap>);
+
+  constexpr auto checks = [] {
+    int ints[] = {1, 2, 3};
+    int* const p = ints + 1;
+
+    const wrap value_initialized;
+    if (std::to_address(value_initialized.base()) != nullptr) {
+      return false;
+    }
+
+    const wrap it{p};
+    if (it.base() != p || &*it != p || static_cast<int*>(it) != p) {
+      return false;
+    }
+
+    const wrap copied = it;
+    const cwrap converted = it;
+    wrap copy_assigned;
+    copy_assigned = it;
+    cwrap convert_assigned;
+    convert_assigned = it;
+    return copied.base() == p && converted.base() == p &&
+        copy_assigned.base() == p && convert_assigned.base() == p;
+  };
+  static_assert(checks());
+  EXPECT_TRUE(checks());
+}
+
+TEST(WrapIterator, Tag) {
+  using wrap = folly::wrap_iterator<int*, tag>;
+  using other_cwrap = folly::wrap_iterator<const int*, other_tag>;
+
+  static_assert(!std::is_constructible_v<other_cwrap, wrap>);
+  static_assert(
+      !std::is_constructible_v<
+          other_cwrap,
+          folly::wrap_iterator<const int*, tag>>);
+  static_assert(!std::equality_comparable_with<wrap, int*>);
+  static_assert(
+      !std::equality_comparable_with<
+          wrap,
+          folly::wrap_iterator<int*, other_tag>>);
+}
+
+TEST(WrapIterator, Access) {
+  constexpr auto checks = [] {
+    int ints[] = {1, 2, 3};
+    const folly::wrap_iterator<int*, tag> it{std::begin(ints)};
+    return same_access(it, std::begin(ints), std::end(ints));
+  };
+  static_assert(checks());
+  EXPECT_TRUE(checks());
+
+  {
+    std::list<std::string> strs = {"a", "bc"};
+    const folly::wrap_iterator<std::list<std::string>::iterator, tag> it{
+        strs.begin()};
+    EXPECT_TRUE(same_access(it, strs.begin(), strs.end()));
+  }
+
+  {
+    std::vector<bool> bits = {false, true};
+    const folly::wrap_iterator<std::vector<bool>::iterator, tag> it{
+        bits.begin()};
+    EXPECT_TRUE(same_access(it, bits.begin(), bits.end()));
+  }
+}
+
+TEST(WrapIterator, Arithmetic) {
+  constexpr auto checks = [] {
+    using wrap = folly::wrap_iterator<int*, tag>;
+    using cwrap = folly::wrap_iterator<const int*, tag>;
+
+    int ints[] = {1, 2, 3};
+    const wrap first{std::begin(ints)};
+    const wrap last{std::end(ints)};
+
+    auto ints_iota = std::views::iota(0, 3);
+    using iota_it = decltype(ints_iota.begin());
+
+    return same_arithmetic(first, std::begin(ints), std::end(ints)) &&
+        same_differences(
+               first, last, cwrap{first}, std::begin(ints), std::end(ints)) &&
+        same_arithmetic(
+               folly::wrap_iterator<iota_it, tag>{ints_iota.begin()},
+               ints_iota.begin(),
+               ints_iota.end());
+  };
+  static_assert(checks());
+  EXPECT_TRUE(checks());
+
+  {
+    using wrap = folly::wrap_iterator<std::vector<int>::iterator, tag>;
+    using cwrap = folly::wrap_iterator<std::vector<int>::const_iterator, tag>;
+
+    std::vector<int> vec = {1, 2, 3};
+    EXPECT_TRUE(same_differences(
+        wrap{vec.begin()},
+        wrap{vec.end()},
+        cwrap{vec.cbegin()},
+        vec.begin(),
+        vec.end()));
+  }
+
+  {
+    using wrap = folly::wrap_iterator<std::forward_list<int>::iterator, tag>;
+
+    std::forward_list<int> fwd = {1, 2, 3};
+    EXPECT_TRUE(same_arithmetic(wrap{fwd.begin()}, fwd.begin(), fwd.end()));
+  }
+}
+
+TEST(WrapIterator, Comparisons) {
+  using wrap = folly::wrap_iterator<int*, tag>;
+  using cwrap = folly::wrap_iterator<const int*, tag>;
+
+  static_assert(std::totally_ordered_with<wrap, cwrap>);
+
+  static constexpr int ints[] = {1, 2, 3};
+  static_assert(same_comparisons(
+      cwrap{std::begin(ints)},
+      cwrap{std::end(ints)},
+      std::begin(ints),
+      std::end(ints)));
+
+  // mismatched types need a mutable array, so they need their own scope
+  constexpr auto mixed = [] {
+    int mut[] = {1, 2, 3};
+    return same_comparisons(
+               wrap{std::begin(mut)},
+               cwrap{std::end(mut)},
+               std::begin(mut),
+               std::end(mut)) &&
+        same_comparisons(
+               cwrap{std::begin(mut)},
+               wrap{std::end(mut)},
+               std::begin(mut),
+               std::end(mut));
+  };
+  static_assert(mixed());
+  EXPECT_TRUE(mixed());
+}
+
+TEST(WrapIterator, Contiguous) {
+  int ints[] = {1, 2, 3};
+  const folly::wrap_iterator<int*, tag> first{std::begin(ints)};
+  const folly::wrap_iterator<int*, tag> last{std::end(ints)};
+
+  const std::span<int> span{first, last};
+  EXPECT_EQ(std::begin(ints), span.data());
+  EXPECT_EQ(3u, span.size());
+}
+
+TEST(WrapIterator, RangesHooks) {
+  constexpr auto checks = [] {
+    using wrap = folly::wrap_iterator<int*, tag>;
+
+    int ints[] = {1, 2, 3};
+    const wrap first{std::begin(ints)};
+    const wrap next{std::begin(ints) + 1};
+
+    static_assert(std::same_as<decltype(std::ranges::iter_move(first)), int&&>);
+    if (std::ranges::iter_move(first) != ints[0]) {
+      return false;
+    }
+
+    std::ranges::iter_swap(first, next);
+    return ints[0] == 2 && ints[1] == 1;
+  };
+  static_assert(checks());
+  EXPECT_TRUE(checks());
+}
+
+TEST(WrapIterator, IncompleteValueType) {
+  static_assert(std::contiguous_iterator<recursive_node::iterator>);
+
+  constexpr auto checks = [] {
+    recursive_node nodes[2];
+    const recursive_node::iterator it{std::begin(nodes)};
+    return &it[1] == &nodes[1];
+  };
+  static_assert(checks());
+  EXPECT_TRUE(checks());
+}
+
+} // namespace wrap_iterator_type_tests

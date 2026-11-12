@@ -6,6 +6,7 @@ load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_benchmark.bzl", "fb_dir
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_binary.bzl", "fb_dirsync_cpp_binary")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_library.bzl", "fb_dirsync_cpp_library")
 load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
+load("@fbsource//tools/build_defs/testinfra:network_access_utils.bzl", "network_access_utils")
 load("../../../defs.bzl", "fbcode_ci_default_labels")
 load(":validate_folly_symbolizer.bzl", "SPLIT_DWARF_FLAGS", "customized_unittest", "validate_folly_symbolizer", "validate_symbolizer_dwp")
 
@@ -69,6 +70,7 @@ fb_dirsync_cpp_binary(
     labels = fbcode_ci_default_labels(),
     target_compatible_with = ["ovr_config//runtime:fbcode"],
     deps = [
+        "//folly:portability",
         "//folly/debugging/symbolizer:symbolizer",
     ],
 )
@@ -97,6 +99,63 @@ python_unittest(
     ],
 )
 
+python_unittest(
+    name = "small_sigaltstack_test",
+    srcs = ["small_sigaltstack_test.py"],
+    env = {
+        "OBJCOPY": "$(location fbsource//third-party/llvm-project:llvm-objcopy)",
+        "SMALL_SIGALTSTACK_CRASH": "$(location :small_sigaltstack_crash)",
+    },
+    labels = fbcode_ci_default_labels(python = True),
+    network_access = network_access_utils.none(),
+    target_compatible_with = ["ovr_config//runtime:fbcode"],
+)
+
+fb_dirsync_cpp_binary(
+    name = "signal_safe_libc_warmup",
+    srcs = ["SignalSafeLibcWarmUp.cpp"],
+    labels = fbcode_ci_default_labels(),
+    target_compatible_with = [
+        "ovr_config//os:linux",
+        "ovr_config//runtime:fbcode",
+    ],
+    deps = [
+        "fbsource//xplat/folly/lang:c_string",
+        "//folly/debugging/symbolizer/detail:signal_safe_libc",
+        "//folly/lang:hint",
+    ],
+)
+
+python_unittest(
+    name = "signal_safe_libc_warmup_test",
+    srcs = ["signal_safe_libc_warmup_test.py"],
+    env = {
+        "SIGNAL_SAFE_LIBC_WARMUP": "$(location :signal_safe_libc_warmup)",
+    },
+    labels = fbcode_ci_default_labels(python = True),
+    network_access = network_access_utils.none(),
+    target_compatible_with = [
+        "ovr_config//os:linux",
+        "ovr_config//runtime:fbcode",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "signal_safe_libc_test",
+    srcs = ["SignalSafeLibcTest.cpp"],
+    labels = fbcode_ci_default_labels(),
+    network_access = network_access_utils.none(),
+    target_compatible_with = [
+        "ovr_config//os:linux",
+        "ovr_config//runtime:fbcode",
+    ],
+    deps = [
+        "//folly/debugging/symbolizer/detail:debug",
+        "//folly/debugging/symbolizer/detail:signal_safe_libc",
+        "//folly/portability:gtest",
+    ],
+)
+
 fb_dirsync_cpp_unittest(
     name = "symbolized_frame_test",
     srcs = ["SymbolizedFrameTest.cpp"],
@@ -105,6 +164,18 @@ fb_dirsync_cpp_unittest(
     deps = [
         "fbsource//third-party/glog:glog",
         "//folly/debugging/symbolizer:symbolized_frame",
+        "//folly/portability:gtest",
+    ],
+)
+
+fb_dirsync_cpp_unittest(
+    name = "dwarf_section_test",
+    srcs = ["DwarfSectionTest.cpp"],
+    labels = fbcode_ci_default_labels(),
+    target_compatible_with = ["ovr_config//runtime:fbcode"],
+    deps = [
+        "fbsource//xplat/folly/portability:config",
+        "//folly/debugging/symbolizer:dwarf",
         "//folly/portability:gtest",
     ],
 )
@@ -216,6 +287,7 @@ fb_dirsync_cpp_unittest(
         "fbsource//third-party/glog:glog",
         "//folly:c_portability",
         "//folly:file_util",
+        "//folly:portability",
         "//folly:range",
         "//folly/coro:blocking_wait",
         "//folly/coro:task",

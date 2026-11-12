@@ -22,23 +22,21 @@
 #include <folly/Optional.h>
 #include <folly/Range.h>
 #include <folly/debugging/symbolizer/Elf.h>
+#include <folly/debugging/symbolizer/detail/DwarfConstants.h>
 #include <folly/portability/Config.h>
 #include <folly/portability/Unistd.h>
 
 #if FOLLY_HAVE_DWARF && FOLLY_HAVE_ELF
 
-#include <dwarf.h> // @manual
-
-// We need a single dwarf5 tag, but may not be building against
-// a new enough libdwarf, so just define it ourselves.
-#ifndef DW_TAG_skeleton_unit
-#define DW_TAG_skeleton_unit 0x4a
-#endif
-
 namespace folly {
 namespace symbolizer {
 
-folly::StringPiece getElfSection(const ElfFile* elf, const char* name) {
+folly::StringPiece asStringPiece(std::span<const uint8_t> bytes) noexcept {
+  return folly::StringPiece(
+      reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name) {
   const ElfShdr* elfSection = elf->getSectionByName(name);
   if (!elfSection) {
     return {};
@@ -48,12 +46,20 @@ folly::StringPiece getElfSection(const ElfFile* elf, const char* name) {
     return {};
   }
 #endif
-  auto body = elf->getSectionBody(*elfSection);
-  return folly::StringPiece(
-      reinterpret_cast<const char*>(body.data()), body.size());
+  return elf->getSectionBody(*elfSection);
 }
 
 // Read (bitwise) an unsigned number of N bytes (N in 1, 2, 3, 4).
+template <size_t N>
+uint64_t readU64(std::span<const uint8_t>& bytes) {
+  static_assert(N >= 1 && N <= sizeof(uint64_t), "unsupported width");
+  FOLLY_SAFE_CHECK(bytes.size() >= N, "underflow");
+  uint64_t x = 0;
+  memcpy(&x, bytes.data(), N);
+  bytes = bytes.subspan(N);
+  return x;
+}
+
 template <size_t N>
 uint64_t readU64(folly::StringPiece& sp) {
   FOLLY_SAFE_CHECK(sp.size() >= N, "underflow");
@@ -61,6 +67,30 @@ uint64_t readU64(folly::StringPiece& sp) {
   memcpy(&x, sp.data(), N);
   sp.advance(N);
   return x;
+}
+
+uint64_t readULEB(
+    std::span<const uint8_t>& bytes, uint8_t& shift, uint8_t& val) {
+  uint64_t r = 0;
+  shift = 0;
+  // A 64-bit ULEB needs at most 10 bytes. More continuation bytes mean
+  // malformed input, and shifting by 70 or more would be undefined.
+  for (int i = 0; i < 10; ++i) {
+    val = read<uint8_t>(bytes);
+    r |= ((uint64_t)(val & 0x7f) << shift);
+    shift = static_cast<uint8_t>(shift + 7);
+    if (!(val & 0x80)) {
+      return r;
+    }
+  }
+  FOLLY_SAFE_CHECK(false, "ULEB overflow");
+  return 0;
+}
+
+uint64_t readULEB(std::span<const uint8_t>& bytes) {
+  uint8_t shift;
+  uint8_t val;
+  return readULEB(bytes, shift, val);
 }
 
 // Read ULEB (unsigned) varint value; algorithm from the DWARF spec
@@ -94,12 +124,36 @@ int64_t readSLEB(folly::StringPiece& sp) {
   return r;
 }
 
+int64_t readSLEB(std::span<const uint8_t>& bytes) {
+  uint8_t shift;
+  uint8_t val;
+  uint64_t r = readULEB(bytes, shift, val);
+
+  if (shift < 64 && (val & 0x40)) {
+    r |= -(1ULL << shift); // sign extend
+  }
+
+  return r;
+}
+
 // Read a value of "section offset" type, which may be 4 or 8 bytes
 uint64_t readOffset(folly::StringPiece& sp, bool is64Bit) {
   return is64Bit ? read<uint64_t>(sp) : read<uint32_t>(sp);
 }
 
+uint64_t readOffset(std::span<const uint8_t>& bytes, bool is64Bit) {
+  return is64Bit ? read<uint64_t>(bytes) : read<uint32_t>(bytes);
+}
+
 // Read "len" bytes
+std::span<const uint8_t> readBytes(
+    std::span<const uint8_t>& bytes, uint64_t len) {
+  FOLLY_SAFE_CHECK(len <= bytes.size(), "invalid byte length");
+  auto ret = bytes.first(len);
+  bytes = bytes.subspan(len);
+  return ret;
+}
+
 folly::StringPiece readBytes(folly::StringPiece& sp, uint64_t len) {
   FOLLY_SAFE_CHECK(len <= sp.size(), "invalid string length");
   folly::StringPiece ret(sp.data(), len);
@@ -108,12 +162,29 @@ folly::StringPiece readBytes(folly::StringPiece& sp, uint64_t len) {
 }
 
 // Read a null-terminated string
+folly::StringPiece readNullTerminated(std::span<const uint8_t>& bytes) {
+  const auto* p =
+      static_cast<const uint8_t*>(memchr(bytes.data(), 0, bytes.size()));
+  FOLLY_SAFE_CHECK(p, "invalid null-terminated string");
+  folly::StringPiece ret(
+      reinterpret_cast<const char*>(bytes.data()), p - bytes.data());
+  bytes = bytes.subspan(p - bytes.data() + 1);
+  return ret;
+}
+
 folly::StringPiece readNullTerminated(folly::StringPiece& sp) {
   const char* p = static_cast<const char*>(memchr(sp.data(), 0, sp.size()));
   FOLLY_SAFE_CHECK(p, "invalid null-terminated string");
   folly::StringPiece ret(sp.data(), p);
   sp.assign(p + 1, sp.end());
   return ret;
+}
+
+folly::StringPiece getStringFromStringSection(
+    std::span<const uint8_t> bytes, uint64_t offset) {
+  FOLLY_SAFE_CHECK(offset < bytes.size(), "invalid string offset");
+  bytes = bytes.subspan(offset);
+  return readNullTerminated(bytes);
 }
 
 folly::StringPiece getStringFromStringSection(
@@ -133,22 +204,34 @@ AttributeSpec readAttributeSpec(folly::StringPiece& sp) {
   return spec;
 }
 
-// Reads an abbreviation from a StringPiece, return true if at end; advance sp
+AttributeSpec readAttributeSpec(std::span<const uint8_t>& bytes) {
+  AttributeSpec spec;
+  spec.name = readULEB(bytes);
+  spec.form = readULEB(bytes);
+  if (spec.form == DW_FORM_implicit_const) {
+    spec.implicitConst = readSLEB(bytes);
+  }
+  return spec;
+}
+
 bool readAbbreviation(folly::StringPiece& section, DIEAbbreviation& abbr) {
-  // Abbreviation code
+  auto bytes = std::span(
+      reinterpret_cast<const uint8_t*>(section.data()), section.size());
+  auto result = readAbbreviation(bytes, abbr);
+  section.advance(section.size() - bytes.size());
+  return result;
+}
+
+bool readAbbreviation(
+    std::span<const uint8_t>& section, DIEAbbreviation& abbr) {
   abbr.code = readULEB(section);
   if (abbr.code == 0) {
     return false;
   }
-
-  // Abbreviation tag
   abbr.tag = readULEB(section);
-
-  // does this entry have children?
   abbr.hasChildren = (read<uint8_t>(section) != DW_CHILDREN_no);
 
-  // attributes
-  const char* attributeBegin = section.data();
+  const uint8_t* attributeBegin = section.data();
   for (;;) {
     if (section.empty()) {
       FOLLY_SAFE_DFATAL("invalid attribute section");
@@ -159,16 +242,18 @@ bool readAbbreviation(folly::StringPiece& section, DIEAbbreviation& abbr) {
       break;
     }
   }
-  abbr.attributes.assign(attributeBegin, section.data());
+  abbr.attributes = {
+      attributeBegin, static_cast<size_t>(section.data() - attributeBegin)};
   return true;
 }
 
 namespace {
 
 DIEAbbreviation getAbbreviation(
-    folly::StringPiece debugAbbrev, uint64_t code, uint64_t offset) {
+    std::span<const uint8_t> debugAbbrev, uint64_t code, uint64_t offset) {
   // Linear search in the .debug_abbrev section, starting at offset
-  debugAbbrev.advance(offset);
+  FOLLY_SAFE_CHECK(offset <= debugAbbrev.size(), "invalid abbrev offset");
+  debugAbbrev = debugAbbrev.subspan(offset);
 
   DIEAbbreviation abbr;
   while (readAbbreviation(debugAbbrev, abbr)) {
@@ -273,7 +358,7 @@ bool findCompiliationOffset(
 }
 
 bool parseCompilationUnitMetadata(CompilationUnit& cu, size_t offset) {
-  auto debugInfo = cu.debugSections.debugInfo;
+  auto debugInfo = asStringPiece(cu.debugSections.debugInfo);
   folly::StringPiece chunk(debugInfo);
   cu.offset = offset;
   chunk.advance(offset);
@@ -389,7 +474,7 @@ CompilationUnits getCompilationUnits(
     const DebugSections& debugSections,
     uint64_t offset,
     bool requireSplitDwarf) {
-  const folly::StringPiece debugInfo = debugSections.debugInfo;
+  const folly::StringPiece debugInfo = asStringPiece(debugSections.debugInfo);
   FOLLY_SAFE_DCHECK(offset < debugInfo.size(), "unexpected offset");
   CompilationUnits cu;
   cu.mainCompilationUnit.debugSections = debugSections;
@@ -490,7 +575,7 @@ CompilationUnits getCompilationUnits(
 
   if (useDWP) {
     if (!findCompiliationOffset(
-            splitCU.debugSections.debugCuIndex,
+            asStringPiece(splitCU.debugSections.debugCuIndex),
             *cu.mainCompilationUnit.dwoId,
             splitCU) ||
         !parseCompilationUnitMetadata(splitCU, splitCU.offset)) {
@@ -555,12 +640,41 @@ CompilationUnits getCompilationUnits(
   return cu;
 }
 
+namespace {
+
+std::span<const uint8_t> getCompilationUnitBytes(
+    const CompilationUnit& cu, uint64_t offset) {
+  const auto debugInfo = cu.debugSections.debugInfo;
+  FOLLY_SAFE_CHECK(cu.offset <= debugInfo.size(), "invalid CU offset");
+  FOLLY_SAFE_CHECK(cu.size <= debugInfo.size() - cu.offset, "invalid CU size");
+  const auto end = cu.offset + cu.size;
+  FOLLY_SAFE_CHECK(offset <= end, "offset outside CU");
+  return debugInfo.subspan(offset, end - offset);
+}
+
+std::span<const uint8_t> getIndexedSectionBytes(
+    std::span<const uint8_t> section,
+    uint64_t base,
+    uint64_t index,
+    uint64_t entrySize) {
+  // Entry sizes come from address and offset widths, which are nonzero, but
+  // check anyway: the index bound below divides by entrySize.
+  FOLLY_SAFE_CHECK(entrySize != 0, "zero section entry size");
+  FOLLY_SAFE_CHECK(base <= section.size(), "invalid section base");
+  const auto remaining = section.size() - base;
+  FOLLY_SAFE_CHECK(entrySize <= remaining, "section entry out of bounds");
+  FOLLY_SAFE_CHECK(
+      index <= (remaining - entrySize) / entrySize,
+      "section index out of bounds");
+  return section.subspan(base + index * entrySize);
+}
+
+} // namespace
+
 Die getDieAtOffset(const CompilationUnit& cu, uint64_t offset) {
-  const folly::StringPiece debugInfo = cu.debugSections.debugInfo;
-  FOLLY_SAFE_DCHECK(offset < debugInfo.size(), "unexpected offset");
+  const auto debugInfo = cu.debugSections.debugInfo;
   Die die;
-  folly::StringPiece sp = folly::StringPiece{
-      debugInfo.data() + offset, debugInfo.data() + cu.offset + cu.size};
+  auto sp = getCompilationUnitBytes(cu, offset);
   die.offset = offset;
   die.is64Bit = cu.is64Bit;
   auto code = readULEB(sp);
@@ -583,7 +697,7 @@ Attribute readAttribute(
     const CompilationUnit& cu,
     const Die& die,
     AttributeSpec spec,
-    folly::StringPiece& info) {
+    std::span<const uint8_t>& info) {
   // DWARF 5 introduces new FORMs whose values are relative to some base
   // attrs: DW_AT_str_offsets_base, DW_AT_rnglists_base, DW_AT_addr_base.
   // Debug Fission DWARF 4 uses GNU DW_AT_GNU_ranges_base &
@@ -604,9 +718,12 @@ Attribute readAttribute(
     // following the header. The entries are indexed sequentially from
     // this base entry, starting from 0. For DWARF 4 version DWO files,
     // the value of DW_AT_str_offsets_base is implicitly zero.
-    auto strOffsetsOffset = cu.strOffsetsBase.value_or(0) +
-        index * (cu.is64Bit ? sizeof(uint64_t) : sizeof(uint32_t));
-    auto sp = cu.debugSections.debugStrOffsets.subpiece(strOffsetsOffset);
+    const auto entrySize = cu.is64Bit ? sizeof(uint64_t) : sizeof(uint32_t);
+    auto sp = getIndexedSectionBytes(
+        cu.debugSections.debugStrOffsets,
+        cu.strOffsetsBase.value_or(0),
+        index,
+        entrySize);
     uint64_t strOffset = readOffset(sp, cu.is64Bit);
     return getStringFromStringSection(cu.debugSections.debugStr, strOffset);
   };
@@ -619,8 +736,8 @@ Attribute readAttribute(
     // The DW_AT_addr_base attribute points to the first entry following
     // the header. The entries are indexed sequentially from this base
     // entry, starting from 0.
-    auto sp = cu.debugSections.debugAddr.subpiece(
-        *cu.addrBase + index * sizeof(uint64_t));
+    auto sp = getIndexedSectionBytes(
+        cu.debugSections.debugAddr, *cu.addrBase, index, sizeof(uint64_t));
     return read<uint64_t>(sp);
   };
 
@@ -730,8 +847,8 @@ Attribute readAttribute(
       }
       const uint64_t offsetSize =
           cu.is64Bit ? sizeof(uint64_t) : sizeof(uint32_t);
-      auto sp = cu.debugSections.debugRnglists.subpiece(
-          *cu.rnglistsBase + index * offsetSize);
+      auto sp = getIndexedSectionBytes(
+          cu.debugSections.debugRnglists, *cu.rnglistsBase, index, offsetSize);
       auto offset = readOffset(sp, cu.is64Bit);
       return {spec, die, *cu.rnglistsBase + offset};
     }
@@ -743,8 +860,8 @@ Attribute readAttribute(
       }
       const uint64_t offsetSize =
           cu.is64Bit ? sizeof(uint64_t) : sizeof(uint32_t);
-      auto sp = cu.debugSections.debugLoclists.subpiece(
-          *cu.loclistsBase + index * offsetSize);
+      auto sp = getIndexedSectionBytes(
+          cu.debugSections.debugLoclists, *cu.loclistsBase, index, offsetSize);
       auto offset = readOffset(sp, cu.is64Bit);
       return {spec, die, *cu.loclistsBase + offset};
     }
@@ -775,16 +892,17 @@ size_t forEachAttribute(
     const Die& die,
     folly::FunctionRef<bool(const Attribute&)> f) {
   auto attrs = die.abbr.attributes;
-  auto values = folly::StringPiece{
-      cu.debugSections.debugInfo.data() + die.offset + die.attrOffset,
-      cu.debugSections.debugInfo.data() + cu.offset + cu.size};
+  const auto debugInfo = cu.debugSections.debugInfo;
+  auto values = getCompilationUnitBytes(cu, die.offset);
+  FOLLY_SAFE_CHECK(die.attrOffset <= values.size(), "attributes outside CU");
+  values = values.subspan(die.attrOffset);
   while (auto spec = readAttributeSpec(attrs)) {
     auto attr = readAttribute(cu, die, spec, values);
     if (!f(attr)) {
       return static_cast<size_t>(-1);
     }
   }
-  return values.data() - cu.debugSections.debugInfo.data();
+  return values.data() - debugInfo.data();
 }
 
 folly::StringPiece getFunctionNameFromDie(

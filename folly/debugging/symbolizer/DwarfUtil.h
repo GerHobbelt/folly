@@ -24,9 +24,9 @@
 #include <folly/Range.h>
 #include <folly/debugging/symbolizer/Elf.h>
 #include <folly/debugging/symbolizer/ElfCache.h>
+#include <folly/debugging/symbolizer/detail/DwarfConstants.h>
 
 #if FOLLY_HAVE_DWARF && FOLLY_HAVE_ELF
-#include <dwarf.h> // @manual
 
 namespace folly {
 namespace symbolizer {
@@ -44,18 +44,18 @@ const uint32_t kMaxAbbreviationEntries = 1000;
 // A struct contains an Elf object and different debug sections.
 struct DebugSections {
   const ElfFile* elf;
-  folly::StringPiece debugCuIndex; // .debug_cu_index
-  folly::StringPiece debugAbbrev; // .debug_abbrev
-  folly::StringPiece debugAddr; // .debug_addr (DWARF 5)
-  folly::StringPiece debugAranges; // .debug_aranges
-  folly::StringPiece debugInfo; // .debug_info
-  folly::StringPiece debugLine; // .debug_line
-  folly::StringPiece debugLineStr; // .debug_line_str (DWARF 5)
-  folly::StringPiece debugLoclists; // .debug_loclists (DWARF 5)
-  folly::StringPiece debugRanges; // .debug_ranges
-  folly::StringPiece debugRnglists; // .debug_rnglists (DWARF 5)
-  folly::StringPiece debugStr; // .debug_str
-  folly::StringPiece debugStrOffsets; // .debug_str_offsets (DWARF 5)
+  std::span<const uint8_t> debugCuIndex; // .debug_cu_index
+  std::span<const uint8_t> debugAbbrev; // .debug_abbrev
+  std::span<const uint8_t> debugAddr; // .debug_addr (DWARF 5)
+  std::span<const uint8_t> debugAranges; // .debug_aranges
+  std::span<const uint8_t> debugInfo; // .debug_info
+  std::span<const uint8_t> debugLine; // .debug_line
+  std::span<const uint8_t> debugLineStr; // .debug_line_str (DWARF 5)
+  std::span<const uint8_t> debugLoclists; // .debug_loclists (DWARF 5)
+  std::span<const uint8_t> debugRanges; // .debug_ranges
+  std::span<const uint8_t> debugRnglists; // .debug_rnglists (DWARF 5)
+  std::span<const uint8_t> debugStr; // .debug_str
+  std::span<const uint8_t> debugStrOffsets; // .debug_str_offsets (DWARF 5)
 };
 
 // Abbreviation for a Debugging Information Entry.
@@ -63,7 +63,7 @@ struct DIEAbbreviation {
   uint64_t code = 0;
   uint64_t tag = 0;
   bool hasChildren = false;
-  folly::StringPiece attributes;
+  std::span<const uint8_t> attributes;
 };
 
 // A struct that contains the metadata of a compilation unit.
@@ -148,21 +148,32 @@ struct AttributeSpec {
 struct Attribute {
   AttributeSpec spec;
   const Die& die;
-  std::variant<uint64_t, folly::StringPiece> attrValue;
+  std::variant<uint64_t, folly::StringPiece, std::span<const uint8_t>>
+      attrValue;
 };
 
-// Get an ELF section by name.
-folly::StringPiece getElfSection(const ElfFile* elf, const char* name);
+folly::StringPiece asStringPiece(std::span<const uint8_t> bytes) noexcept;
 
-// All following read* functions read from a StringPiece, advancing the
-// StringPiece, and aborting if there's not enough room.
+// Get an ELF section by name.
+std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name);
+
+// All following read* functions advance their input and abort if there is not
+// enough room.
 
 // Read (bitwise) one object of type T
 template <class T>
-typename std::enable_if<
-    std::is_standard_layout<T>::value && std::is_trivial<T>::value,
-    T>::type
-read(folly::StringPiece& sp) {
+  requires(std::is_standard_layout_v<T> && std::is_trivial_v<T>)
+T read(std::span<const uint8_t>& bytes) {
+  FOLLY_SAFE_CHECK(bytes.size() >= sizeof(T), "underflow");
+  T x;
+  memcpy(&x, bytes.data(), sizeof(T));
+  bytes = bytes.subspan(sizeof(T));
+  return x;
+}
+
+template <class T>
+  requires(std::is_standard_layout_v<T> && std::is_trivial_v<T>)
+T read(folly::StringPiece& sp) {
   FOLLY_SAFE_CHECK(sp.size() >= sizeof(T), "underflow");
   T x;
   memcpy(&x, sp.data(), sizeof(T));
@@ -172,29 +183,43 @@ read(folly::StringPiece& sp) {
 
 // Read (bitwise) an unsigned number of N bytes (N in 1, 2, 3, 4).
 template <size_t N>
+uint64_t readU64(std::span<const uint8_t>& bytes);
+template <size_t N>
 uint64_t readU64(folly::StringPiece& sp);
 
 // Read ULEB (unsigned) varint value; algorithm from the DWARF spec
+uint64_t readULEB(
+    std::span<const uint8_t>& bytes, uint8_t& shift, uint8_t& val);
+uint64_t readULEB(std::span<const uint8_t>& bytes);
 uint64_t readULEB(folly::StringPiece& sp, uint8_t& shift, uint8_t& val);
 uint64_t readULEB(folly::StringPiece& sp);
 
 // Read SLEB (signed) varint value; algorithm from the DWARF spec
+int64_t readSLEB(std::span<const uint8_t>& bytes);
 int64_t readSLEB(folly::StringPiece& sp);
 
 // Read a value of "section offset" type, which may be 4 or 8 bytes
+uint64_t readOffset(std::span<const uint8_t>& bytes, bool is64Bit);
 uint64_t readOffset(folly::StringPiece& sp, bool is64Bit);
 
 // Read "len" bytes
+std::span<const uint8_t> readBytes(
+    std::span<const uint8_t>& bytes, uint64_t len);
 folly::StringPiece readBytes(folly::StringPiece& sp, uint64_t len);
 
+AttributeSpec readAttributeSpec(std::span<const uint8_t>& bytes);
 AttributeSpec readAttributeSpec(folly::StringPiece& sp);
 
 // Reads an abbreviation from a StringPiece, return true if at end; advance sp
+bool readAbbreviation(std::span<const uint8_t>& section, DIEAbbreviation& abbr);
 bool readAbbreviation(folly::StringPiece& section, DIEAbbreviation& abbr);
 
 // Read a null-terminated string
+folly::StringPiece readNullTerminated(std::span<const uint8_t>& bytes);
 folly::StringPiece readNullTerminated(folly::StringPiece& sp);
 
+folly::StringPiece getStringFromStringSection(
+    std::span<const uint8_t> bytes, uint64_t offset);
 folly::StringPiece getStringFromStringSection(
     folly::StringPiece str, uint64_t offset);
 
@@ -212,7 +237,7 @@ Attribute readAttribute(
     const CompilationUnit& cu,
     const Die& die,
     AttributeSpec spec,
-    folly::StringPiece& info);
+    std::span<const uint8_t>& info);
 
 /*
  * Iterate over all attributes of the given DIE, calling the given callable

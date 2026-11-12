@@ -184,16 +184,12 @@ template <template <typename...> class C, typename... T>
 struct is_instantiation_of
     : std::bool_constant<is_instantiation_of_v<C, T...>> {};
 
-#if defined(__cpp_concepts)
-
 template <typename T, template <typename...> class Templ>
 concept instantiated_from = is_instantiation_of_v<Templ, T>;
 
 template <typename T, template <typename...> class Templ>
 concept uncvref_instantiated_from =
     is_instantiation_of_v<Templ, std::remove_cvref_t<T>>;
-
-#endif
 
 /// member_pointer_traits
 ///
@@ -393,8 +389,6 @@ struct like {
   using type = like_t<Src, Dst>;
 };
 
-#if defined(__cpp_concepts)
-
 /**
  *  Concept to check that a type is same as a given type,
  *  when stripping qualifiers and refernces.
@@ -407,8 +401,6 @@ struct like {
  */
 template <typename Ref, typename To>
 concept uncvref_same_as = std::is_same_v<std::remove_cvref_t<Ref>, To>;
-
-#endif
 
 /**
  *  type_t
@@ -720,6 +712,39 @@ struct conditional_<true> {
 /// deduction of conditional_t<V, T, F> to work when T or F is a template param.
 template <bool V, typename T, typename F>
 using conditional_t = typename detail::conditional_<V>::template apply<T, F>;
+
+namespace detail {
+template <bool>
+struct conditional_apply_;
+template <>
+struct conditional_apply_<false> {
+  template <
+      template <typename...> class,
+      template <typename...> class F,
+      typename... A>
+  using apply = F<A...>;
+};
+template <>
+struct conditional_apply_<true> {
+  template <
+      template <typename...> class T,
+      template <typename...> class,
+      typename... A>
+  using apply = T<A...>;
+};
+} // namespace detail
+
+/// conditional_apply_t
+///
+/// Like conditional_t, but selects between templates T and F and instantiates
+/// only the selected one with A..., so the other may be ill-formed for A....
+template <
+    bool V,
+    template <typename...> class T,
+    template <typename...> class F,
+    typename... A>
+using conditional_apply_t =
+    typename detail::conditional_apply_<V>::template apply<T, F, A...>;
 
 //  Lighter-weight than std::conjunction, but evaluates all sub-conditions
 //  eagerly.

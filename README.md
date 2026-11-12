@@ -61,10 +61,34 @@ documentation.
 
 # What's in it?
 
-Because of folly's fairly flat structure, the best way to see what's in it
-is to look at the headers in [top level `folly/` directory](https://github.com/meta/folly/tree/main/folly). You can also
-check the [`docs` folder](folly/docs) for documentation, starting with the
-[overview](folly/docs/Overview.md).
+Notable components include:
+
+- Containers
+  - [F14](folly/container/F14.md): fast hash maps and sets
+  - [`small_vector`](folly/docs/small_vector.md): a vector that stores a few elements inline
+  - [`sorted_vector_map` and `sorted_vector_set`](folly/container/sorted_vector_types.h): maps and sets backed by a sorted vector
+  - [`ConcurrentHashMap`](folly/concurrency/ConcurrentHashMap.h): a concurrent hash map
+- Concurrency
+  - [`Synchronized`](folly/docs/Synchronized.md): data protected by a mutex
+  - [`SharedMutex`](folly/SharedMutex.h): a fast reader-writer lock
+  - [`ThreadLocal`](folly/docs/ThreadLocal.md): thread-local storage for non-trivial types
+  - [Hazard pointers](folly/docs/Hazptr.md): safe memory reclamation for concurrent data structures
+  - [Executors](folly/docs/Executors.md): thread pools and other executors
+- Async
+  - [Futures](folly/docs/Futures.md): composable futures and promises
+  - [`folly::coro`](folly/coro/README.md): C++20 coroutine tasks and utilities
+  - [`EventBase` and async sockets](folly/io/async/README.md): an event loop and asynchronous I/O
+- I/O and data
+  - [`IOBuf`](folly/io/IOBuf.h): chained, reference-counted byte buffers
+  - [`dynamic` and JSON](folly/docs/Dynamic.md): a dynamically typed value with JSON support
+- Utilities
+  - [`Conv`](folly/docs/Conv.md): `to<T>` conversions between strings and numbers
+  - [`ScopeGuard`](folly/ScopeGuard.h): code that runs when a scope exits
+  - [`Function`](folly/docs/Function.md): a move-only, type-erased callable
+  - [`Benchmark`](folly/docs/Benchmark.md): a microbenchmark framework
+
+For everything else, see the [overview](folly/docs/Overview.md) and the
+[`docs` folder](folly/docs).
 
 Folly is published on GitHub at https://github.com/meta/folly.
 
@@ -80,8 +104,8 @@ and Linux (on the latest Ubuntu LTS release or newer.)
 
 ## Build with CMake
 
-The CMake build fetches any dependency it cannot find installed, so a clone and
-two commands are enough:
+The CMake build fetches any required dependency it cannot find installed, so a
+clone and two commands are enough:
 
     git clone https://github.com/meta/folly
     cd folly
@@ -109,6 +133,15 @@ nothing, and the `cli` libraries are not built. Declare folly's flags with the
 `FOLLY_GFLAGS_DECLARE_*` macros from `folly/portability/GFlags.h`, not with
 gflags' `DECLARE_*`, which would not match how folly defined them: without
 gflags, for example, a string flag is a `std::string` rather than a reference.
+
+OpenSSL is optional too. Without it, the libraries that need it are not built
+or installed: `folly/ssl`, `AsyncSSLSocket`, `SSLContext`, `SSLOptions` and the
+rest of `folly/io/async/ssl`, as well as `FmtUtility`, `hash/UniqueHashKey` and
+`container/RegexMatchCache`, which hash with OpenSSL. `FOLLY_HAVE_OPENSSL` in
+the installed `folly/folly-config.h` says which way folly was built. To build
+OpenSSL from source when it is not installed, configure with
+`-DFOLLY_BUILD_OPENSSL=ON`, which is the default when folly is built as part
+of another project.
 
 `cmake --install` needs CMake 3.28 or newer once anything has been fetched,
 because fetched dependencies are deliberately left out of what folly installs.
