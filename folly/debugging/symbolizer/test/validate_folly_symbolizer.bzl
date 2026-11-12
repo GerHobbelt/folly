@@ -1,8 +1,10 @@
-load("@fbcode_macros//build_defs:cpp_library.bzl", "cpp_library")
-load("@fbcode_macros//build_defs:cpp_unittest.bzl", "cpp_unittest")
 load("@fbcode_macros//build_defs:custom_unittest.bzl", "custom_unittest")
 load("@fbcode_macros//build_defs/lib:split_dwarf.bzl", "split_dwarf")
+load("@fbsource//tools/build_defs:cell_defs.bzl", "get_fbsource_cell")
+load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_library.bzl", "fb_dirsync_cpp_library")
+load("@fbsource//tools/build_defs/dirsync:fb_dirsync_cpp_unittest.bzl", "fb_dirsync_cpp_unittest")
 load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
+load("../../../defs.bzl", "fbcode_ci_default_labels")
 
 SPLIT_DWARF_FLAGS = {
     "none": ["-gno-split-dwarf"],
@@ -19,6 +21,8 @@ SPLIT_DWARF_FLAGS = {
         "-fno-split-dwarf-inlining",
     ],
 }
+
+_FOLLY_ADDR2LINE = "//{}/debugging/symbolizer/tool:folly-addr2line".format("folly" if get_fbsource_cell() == "fbcode" else "xplat/folly")
 
 def _dwarf_size_flag(size):
     if size == 32:
@@ -38,7 +42,7 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                 # buck2 doesn't support split version yet.
                 if split_dwarf_option == "none" or split_dwarf_option == "single_inlining":
                     for use_aaranges in [False, True]:
-                        cpp_library(
+                        fb_dirsync_cpp_library(
                             name = "symbolizer_test_utils_"
                             + dwarf_version
                             + "_dwarf{}".format(dwarf_size)
@@ -46,6 +50,7 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                             + ("_aaranges" if use_aaranges else "_noaaranges")
                             + custom_suffix,
                             srcs = ["SymbolizerTestUtils.cpp"],
+                            labels = fbcode_ci_default_labels(),
                             headers = [
                                 "SymbolizerTestUtils.h",
                                 "SymbolizerTestUtils-inl.h",
@@ -62,10 +67,13 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                             private_linker_flags = [
                                 "--emit-relocs",  # makes linker ignore `--strip-debug-*` flags
                             ],
-                            target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+                            target_compatible_with = [
+                                "fbcode//opensource/macros:broken-in-oss",
+                                "ovr_config//runtime:fbcode",
+                            ],
                             modifiers = split_dwarf.modifiers(separate = False) if split_dwarf_option == "single_inlining" else [],
                         )
-                        cpp_unittest(
+                        fb_dirsync_cpp_unittest(
                             name = "symbolizer_test_"
                             + dwarf_version
                             + "_dwarf{}".format(dwarf_size)
@@ -82,12 +90,15 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                             + SPLIT_DWARF_FLAGS[split_dwarf_option]
                             + (["-gdwarf-aranges"] if use_aaranges else [])
                             + extra_compiler_flags,
-                            labels = ["dwp"] if split_dwarf_option == "single_inlining" and use_aaranges else [],
+                            labels = (["dwp"] if split_dwarf_option == "single_inlining" and use_aaranges else []) + fbcode_ci_default_labels(),
                             linker_flags = [
                                 "--emit-relocs",  # makes linker ignore `--strip-debug-*` flags
                             ],
                             supports_static_listing = True,
-                            target_compatible_with = ["fbcode//opensource/macros:broken-in-oss"],
+                            target_compatible_with = [
+                                "fbcode//opensource/macros:broken-in-oss",
+                                "ovr_config//runtime:fbcode",
+                            ],
                             modifiers = split_dwarf.modifiers(separate = False) if split_dwarf_option == "single_inlining" else [],
                             deps = [
                                 ":symbolizer_test_utils_"
@@ -117,30 +128,41 @@ def validate_folly_symbolizer(name, binary):
     custom_unittest(
         name = name,
         command = [
-            "$(exe //folly/debugging/symbolizer/test:compare-addr2line.sh)",
-            "$(location //folly/debugging/symbolizer/tool:folly-addr2line)",
+            "$(exe :compare-addr2line.sh)",
+            "$(location {})".format(_FOLLY_ADDR2LINE),
             "$(location fbsource//third-party/llvm-project:llvm-addr2line-binary)",
             "$(location {})".format(binary),
         ],
         type = "simple",
+        labels = fbcode_ci_default_labels(),
+        target_compatible_with = ["ovr_config//runtime:fbcode"],
     )
 
-def validate_symbolizer_dwp(name, binary, mode = "fbcode//mode/opt", modifiers = []):
+def validate_symbolizer_dwp(name, binary, mode = "fbcode//mode/opt", modifiers = [], drop_modes = []):
+    ci_labels = [
+        ci.linux(ci.mode(mode)),
+        ci.linux(ci.aarch64(ci.mode(mode))),
+    ]
+    if drop_modes:
+        # The dwp-packaged binary cannot build in these modes (its objects
+        # would mix ambient and pinned DWARF versions), so do not schedule it
+        # there at all.
+        ci_labels.append(ci.remove(*[ci.linux(ci.mode(m)) for m in drop_modes]))
     custom_unittest(
         name = name,
         command = [
-            "$(exe //folly/debugging/symbolizer/test:symbolizer_dwp_compability.sh)",
+            "$(exe :symbolizer_dwp_compability.sh)",
             "$(location {})".format(binary),
             "$(location {}[dwp])".format(binary),
         ],
         type = "simple",
-        labels = ci.labels(
-            ci.linux(ci.mode(mode)),
-            ci.linux(ci.aarch64(ci.mode(mode))),
-        ),
+        labels = fbcode_ci_default_labels(*ci_labels),
         modifiers = modifiers,
         # Only test in opt mode.
         # In dev mode, the test still depends on the shared libraries except
         # binary + dwp file.
-        target_compatible_with = ["ovr_config//build_mode/constraints:opt"],
+        target_compatible_with = [
+            "ovr_config//build_mode/constraints:opt",
+            "ovr_config//runtime:fbcode",
+        ],
     )

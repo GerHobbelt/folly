@@ -3,6 +3,7 @@
     have_libgflags_override = {True|[False]}
 """
 
+load("@fbsource//tools/build_defs:cell_defs.bzl", "get_fbsource_cell")
 load(
     "@fbsource//tools/build_defs:default_platform_defs.bzl",
     "ANDROID",
@@ -20,6 +21,8 @@ load("@fbsource//tools/build_defs:fb_xplat_cxx_test.bzl", "fb_xplat_cxx_test")
 load("@fbsource//tools/build_defs:sanitizers.bzl", "sanitizers")
 load("@fbsource//tools/build_defs:selects.bzl", "selects")
 load("@fbsource//tools/build_defs/dirsync:dirsync_redirect.bzl", "dirsync_redirect")
+load("@fbsource//tools/target_determinator/macros:ci.bzl", "ci")
+load("@fbsource//tools/target_determinator/macros:fbcode_ci_helpers.bzl", "fbcode_ci")
 load("@prelude//utils:buckconfig.bzl", "read_bool")
 
 def should_enable_gflags():
@@ -253,28 +256,58 @@ def folly_xplat_library(
             enable_static_variant = enable_static_variant,
         )
 
+def fbcode_ci_default_labels(*extra, python = False):
+    """CI labels giving an xplat/folly target fbcode's default CI modes.
+
+    fbcode//folly inherits `fbcode_ci.defaults()` from fbcode/PACKAGE, but
+    xplat/folly does not. Returns `[]` in the fbcode cell, where the defaults
+    already apply.
+
+    Pass a target's own `ci.labels` arguments as `extra` rather than
+    concatenating a separate `ci.labels(...)`: modifiers such as `ci.remove`
+    must apply to the defaults too.
+
+    Set `python` for python tests: fbcode's python macros switch their diff jobs
+    to opt, but only in the fbcode cell.
+    """
+    if get_fbsource_cell() == "fbcode":
+        return ci.labels(*extra) if extra else []
+    defaults = [fbcode_ci.defaults()]
+    if python:
+        defaults.append(fbcode_ci.use_python_defaults())
+    return ci.labels(*(defaults + list(extra)))
+
 def folly_xplat_cxx_library(name, **kwargs):
     folly_xplat_library(name = name, **kwargs)
 
-def folly_xplat_cxx_test(name, srcs, raw_headers = [], headers = [], deps = [], oncall = None, **kwargs):
+def folly_xplat_cxx_test(name, srcs = [], raw_headers = [], headers = [], deps = [], oncall = None, **kwargs):
     # resources and env are cherry picked because some of the other kwargs
     # have issues that need to be investigated.
     # e.g., Some args are duplicated. Some args cause TSAN errors.
     # TODO(T188948036): Fix xplat/folly:folly-futures-test and folly_xplat_cxx_test
     resources = kwargs.get("resources", [])
     env = kwargs.get("env", None)
+    args = kwargs.get("args", None)
     labels = kwargs.get("labels", None)
     modifiers = kwargs.get("modifiers", None)
+    constraint_overrides = kwargs.get("constraint_overrides", None)
+    if constraint_overrides != None:
+        # fb_xplat_cxx_test has no `constraint_overrides`; test targets are
+        # top-level, so modifiers apply the same pin.
+        modifiers = (modifiers or []) + constraint_overrides
     compiler_flags = kwargs.get("compiler_flags", None)
     preprocessor_flags = kwargs.get("preprocessor_flags", None)
     linker_flags = kwargs.get("linker_flags", None)
     link_style = kwargs.get("link_style", None)
+    target_compatible_with = kwargs.get("target_compatible_with", None)
 
     extra_kwargs = {}
     if oncall != None:
         extra_kwargs["oncall"] = oncall
     if env != None:
         extra_kwargs["env"] = env
+    if args != None:
+        extra_kwargs["args"] = args
     if labels != None:
         extra_kwargs["labels"] = labels
     if modifiers != None:
@@ -289,6 +322,8 @@ def folly_xplat_cxx_test(name, srcs, raw_headers = [], headers = [], deps = [], 
     })
     if link_style != None:
         extra_kwargs["link_style"] = link_style
+    if target_compatible_with != None:
+        extra_kwargs["target_compatible_with"] = target_compatible_with
 
     fb_xplat_cxx_test(
         name = name,
@@ -306,15 +341,20 @@ def folly_xplat_cxx_test(name, srcs, raw_headers = [], headers = [], deps = [], 
     )
 
 def folly_xplat_cxx_binary(
-    name, srcs, raw_headers = [], deps = [], oncall = None, dlopen_enabled = False, cxx_sanitizer_runtime_provider = sanitizers.RUNTIME_PROVIDER_TARGET, **kwargs
+    name, srcs = [], raw_headers = [], deps = [], oncall = None, dlopen_enabled = False, cxx_sanitizer_runtime_provider = sanitizers.RUNTIME_PROVIDER_TARGET, **kwargs
 ):
     if sanitizers.runtime_provider_includes_host(cxx_sanitizer_runtime_provider) and not dlopen_enabled:
         fail("cxx_sanitizer_runtime_provider = 'host' requires dlopen_enabled")
 
     extra_kwargs = {"oncall": oncall} if oncall != None else {}
+    for key in ("compiler_flags", "labels", "linker_flags", "target_compatible_with"):
+        if key in kwargs:
+            extra_kwargs[key] = kwargs[key]
+    clang_flags = kwargs.get("compiler_specific_flags", {}).get("clang")
+    if clang_flags:
+        extra_kwargs["compiler_flags"] = extra_kwargs.get("compiler_flags", []) + clang_flags
 
     if dlopen_enabled:
-        extra_kwargs["linker_flags"] = kwargs.get("linker_flags", [])
         extra_kwargs["link_style"] = kwargs.get("link_style")
 
     fb_xplat_cxx_binary(
