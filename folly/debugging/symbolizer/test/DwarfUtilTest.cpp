@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+#include <folly/debugging/symbolizer/DwarfSection.h>
 #include <folly/debugging/symbolizer/DwarfUtil.h>
 
 #include <cstdint>
@@ -485,6 +486,315 @@ TEST(DwarfUtil, FindDefinitionDiePropagatesInvalidReference) {
 
   ASSERT_TRUE(result.hasError());
   EXPECT_EQ(DwarfParseErrorCode::invalid_offset, result.error().code);
+}
+
+TEST(DwarfUtil, ReadAttributeRejectsTruncatedFixedValue) {
+  const std::vector<uint8_t> bytes{0x01, 0x02, 0x03};
+  DwarfCursor cursor(bytes);
+  CompilationUnit cu{};
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_decl_line, .form = DW_FORM_data4},
+      cursor);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::truncated, result.error().code);
+  EXPECT_EQ(size_t{0}, cursor.offset());
+}
+
+TEST(DwarfUtil, ReadAttributeRejectsTruncatedBlock) {
+  const std::vector<uint8_t> bytes{4, 0x01, 0x02};
+  DwarfCursor cursor(bytes);
+  CompilationUnit cu{};
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_location, .form = DW_FORM_block1},
+      cursor);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::truncated, result.error().code);
+}
+
+TEST(DwarfUtil, ReadAttributeRejectsUnterminatedString) {
+  const std::vector<uint8_t> bytes{'f', 'o', 'o'};
+  DwarfCursor cursor(bytes);
+  CompilationUnit cu{};
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_name, .form = DW_FORM_string},
+      cursor);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::unterminated_string, result.error().code);
+}
+
+TEST(DwarfUtil, ReadAttributeRejectsUnknownForm) {
+  const std::vector<uint8_t> bytes;
+  DwarfCursor cursor(bytes);
+  CompilationUnit cu{};
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_name, .form = uint64_t{0xffff}},
+      cursor);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
+}
+
+TEST(DwarfUtil, ReadAttributeResolvesIndirectForm) {
+  const std::vector<uint8_t> bytes{DW_FORM_data1, 0x2a};
+  DwarfCursor cursor(bytes);
+  CompilationUnit cu{};
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_decl_line, .form = DW_FORM_indirect},
+      cursor);
+
+  ASSERT_TRUE(result.hasValue());
+  EXPECT_EQ(uint64_t{DW_FORM_data1}, result->spec.form);
+  EXPECT_EQ(uint64_t{0x2a}, std::get<uint64_t>(result->attrValue));
+}
+
+TEST(DwarfUtil, ReadAttributeReadsEmbeddedValueForms) {
+  // DW_FORM_flag_present and DW_FORM_implicit_const carry their value in the
+  // form itself and consume no bytes; DW_FORM_sdata reads a single SLEB.
+  {
+    const std::vector<uint8_t> bytes;
+    DwarfCursor cursor(bytes);
+    CompilationUnit cu{};
+    Die die{};
+
+    auto result = readAttribute(
+        cu,
+        die,
+        AttributeSpec{.name = DW_AT_external, .form = DW_FORM_flag_present},
+        cursor);
+
+    ASSERT_TRUE(result.hasValue());
+    EXPECT_EQ(uint64_t{1}, std::get<uint64_t>(result->attrValue));
+    EXPECT_EQ(0, cursor.offset());
+  }
+  {
+    const std::vector<uint8_t> bytes;
+    DwarfCursor cursor(bytes);
+    CompilationUnit cu{};
+    Die die{};
+
+    auto result = readAttribute(
+        cu,
+        die,
+        AttributeSpec{
+            .name = DW_AT_decl_line,
+            .form = DW_FORM_implicit_const,
+            .implicitConst = -1},
+        cursor);
+
+    ASSERT_TRUE(result.hasValue());
+    EXPECT_EQ(
+        std::numeric_limits<uint64_t>::max(),
+        std::get<uint64_t>(result->attrValue));
+    EXPECT_EQ(0, cursor.offset());
+  }
+  {
+    const std::vector<uint8_t> bytes{0x7f};
+    DwarfCursor cursor(bytes);
+    CompilationUnit cu{};
+    Die die{};
+
+    auto result = readAttribute(
+        cu,
+        die,
+        AttributeSpec{.name = DW_AT_decl_line, .form = DW_FORM_sdata},
+        cursor);
+
+    ASSERT_TRUE(result.hasValue());
+    EXPECT_EQ(
+        std::numeric_limits<uint64_t>::max(),
+        std::get<uint64_t>(result->attrValue));
+  }
+}
+
+TEST(DwarfUtil, ForEachAttributeReturnsNextDieOffset) {
+  const std::vector<uint8_t> info{'f', 'o', 'o', 0};
+  const std::vector<uint8_t> attributes{DW_AT_name, DW_FORM_string, 0, 0};
+  CompilationUnit cu{};
+  cu.debugSections.debugInfo = info;
+  cu.size = static_cast<uint32_t>(info.size());
+  Die die{
+      .abbr =
+          {
+              .attributes = attributes,
+          },
+  };
+  folly::StringPiece name;
+
+  auto result = forEachAttribute(cu, die, [&](const Attribute& attr) {
+    name = std::get<folly::StringPiece>(attr.attrValue);
+    return true;
+  });
+
+  ASSERT_TRUE(result.hasValue());
+  ASSERT_TRUE(result->hasValue());
+  EXPECT_EQ(info.size(), **result);
+  EXPECT_EQ("foo", name);
+}
+
+TEST(DwarfUtil, ForEachAttributeReportsEarlyStop) {
+  const std::vector<uint8_t> info{0x2a};
+  const std::vector<uint8_t> attributes{DW_AT_decl_line, DW_FORM_data1, 0, 0};
+  CompilationUnit cu{};
+  cu.debugSections.debugInfo = info;
+  cu.size = static_cast<uint32_t>(info.size());
+  Die die{
+      .abbr =
+          {
+              .attributes = attributes,
+          },
+  };
+
+  auto result = forEachAttribute(cu, die, [](const Attribute&) {
+    return false;
+  });
+
+  ASSERT_TRUE(result.hasValue());
+  EXPECT_FALSE(result->hasValue());
+}
+
+TEST(DwarfUtil, GetAttributeRejectsTypeMismatch) {
+  const std::vector<uint8_t> info{0x2a};
+  const std::vector<uint8_t> attributes{DW_AT_name, DW_FORM_data1, 0, 0};
+  CompilationUnit cu{};
+  cu.debugSections.debugInfo = info;
+  cu.size = static_cast<uint32_t>(info.size());
+  Die die{
+      .abbr =
+          {
+              .attributes = attributes,
+          },
+  };
+
+  auto result = getAttribute<folly::StringPiece>(cu, die, DW_AT_name);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
+}
+
+TEST(DwarfUtil, ReadAttributeRejectsInvalidStringIndex) {
+  const uint32_t invalidStringOffset = 0x100;
+  std::vector<uint8_t> stringOffsets(sizeof(invalidStringOffset));
+  std::memcpy(
+      stringOffsets.data(), &invalidStringOffset, sizeof(invalidStringOffset));
+  const std::vector<uint8_t> strings{'x', 0};
+  const std::vector<uint8_t> info{0};
+  DwarfCursor cursor(info);
+  CompilationUnit cu{};
+  cu.debugSections.debugStrOffsets = stringOffsets;
+  cu.debugSections.debugStr = strings;
+  cu.strOffsetsBase = 0;
+  Die die{};
+
+  auto result = readAttribute(
+      cu,
+      die,
+      AttributeSpec{.name = DW_AT_name, .form = DW_FORM_strx1},
+      cursor);
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::invalid_offset, result.error().code);
+}
+
+TEST(DwarfSection, Reads32And64BitChunks) {
+  std::vector<uint8_t> bytes;
+  append<uint32_t>(bytes, 2);
+  bytes.push_back(0x11);
+  bytes.push_back(0x22);
+  append<uint32_t>(bytes, std::numeric_limits<uint32_t>::max());
+  append<uint64_t>(bytes, 3);
+  bytes.push_back(0x33);
+  bytes.push_back(0x44);
+  bytes.push_back(0x55);
+  DwarfSection section(bytes);
+
+  auto dwarf32 = section.next();
+  ASSERT_TRUE(dwarf32.hasValue());
+  ASSERT_TRUE(dwarf32->hasValue());
+  EXPECT_FALSE(section.is64Bit());
+  EXPECT_EQ(size_t{2}, (**dwarf32).size());
+  EXPECT_EQ(uint8_t{0x11}, (**dwarf32)[0]);
+  EXPECT_EQ(uint8_t{0x22}, (**dwarf32)[1]);
+
+  auto dwarf64 = section.next();
+  ASSERT_TRUE(dwarf64.hasValue());
+  ASSERT_TRUE(dwarf64->hasValue());
+  EXPECT_TRUE(section.is64Bit());
+  EXPECT_EQ(size_t{3}, (**dwarf64).size());
+  EXPECT_EQ(uint8_t{0x33}, (**dwarf64)[0]);
+  EXPECT_EQ(uint8_t{0x55}, (**dwarf64)[2]);
+
+  auto end = section.next();
+  ASSERT_TRUE(end.hasValue());
+  EXPECT_FALSE(end->hasValue());
+}
+
+TEST(DwarfSection, ReadsEmptySectionAsEnd) {
+  const std::vector<uint8_t> bytes;
+  DwarfSection section(bytes);
+
+  auto end = section.next();
+
+  ASSERT_TRUE(end.hasValue());
+  EXPECT_FALSE(end->hasValue());
+}
+
+TEST(DwarfSection, RejectsTruncatedLengthHeader) {
+  const std::vector<uint8_t> bytes{0x01, 0x02, 0x03};
+  DwarfSection section(bytes);
+
+  auto result = section.next();
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::truncated, result.error().code);
+  EXPECT_EQ(size_t{0}, result.error().offset);
+}
+
+TEST(DwarfSection, RejectsTruncatedChunk) {
+  std::vector<uint8_t> bytes;
+  append<uint32_t>(bytes, 4);
+  bytes.push_back(0x01);
+  bytes.push_back(0x02);
+  DwarfSection section(bytes);
+
+  auto result = section.next();
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::truncated, result.error().code);
+  EXPECT_EQ(size_t{4}, result.error().offset);
+}
+
+TEST(DwarfSection, RejectsReservedInitialLength) {
+  std::vector<uint8_t> bytes;
+  append<uint32_t>(bytes, 0xfffffff0);
+  DwarfSection section(bytes);
+
+  auto result = section.next();
+
+  ASSERT_TRUE(result.hasError());
+  EXPECT_EQ(DwarfParseErrorCode::invalid_value, result.error().code);
 }
 
 } // namespace

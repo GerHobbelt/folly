@@ -16,9 +16,11 @@
 
 #include <folly/ConstexprMath.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <type_traits>
 
 #include <folly/lang/Bits.h>
@@ -274,6 +276,15 @@ TEST_F(ConstexprMathTest, constexpr_abs_signed_negative) {
   constexpr auto a = folly::constexpr_abs(v);
   EXPECT_EQ(17, a);
   EXPECT_TRUE((std::is_same<const uint32_t, decltype(a)>::value));
+}
+
+TEST_F(ConstexprMathTest, constexpr_abs_narrow) {
+  constexpr auto u = folly::constexpr_abs(uint8_t(17));
+  constexpr auto s = folly::constexpr_abs(int8_t(-17));
+  EXPECT_EQ(17, u);
+  EXPECT_EQ(17, s);
+  EXPECT_TRUE((std::is_same<const uint8_t, decltype(u)>::value));
+  EXPECT_TRUE((std::is_same<const uint8_t, decltype(s)>::value));
 }
 
 TEST_F(ConstexprMathTest, constexpr_abs_float_positive) {
@@ -901,23 +912,23 @@ TEST_F(ConstexprMathTest, constexpr_exp_integral) {
   }
   {
     constexpr auto n = folly::constexpr_exp(1u); // unsigned
-    EXPECT_DOUBLE_EQ(folly::numbers::e, n);
+    EXPECT_DOUBLE_EQ(std::numbers::e, n);
   }
   {
     constexpr auto n = folly::constexpr_exp(1); // signed
-    EXPECT_DOUBLE_EQ(folly::numbers::e, n);
+    EXPECT_DOUBLE_EQ(std::numbers::e, n);
   }
   {
     constexpr auto n = folly::constexpr_exp(13u); // unsigned
-    EXPECT_DOUBLE_EQ(folly::constexpr_pow(folly::numbers::e, 13u), n);
+    EXPECT_DOUBLE_EQ(folly::constexpr_pow(std::numbers::e, 13u), n);
   }
   {
     constexpr auto n = folly::constexpr_exp(13); // signed positive
-    EXPECT_DOUBLE_EQ(folly::constexpr_pow(folly::numbers::e, 13u), n);
+    EXPECT_DOUBLE_EQ(folly::constexpr_pow(std::numbers::e, 13u), n);
   }
   {
     constexpr auto n = folly::constexpr_exp(-13); // signed negative
-    EXPECT_DOUBLE_EQ(1. / folly::constexpr_pow(folly::numbers::e, 13u), n);
+    EXPECT_DOUBLE_EQ(1. / folly::constexpr_pow(std::numbers::e, 13u), n);
   }
   {
     constexpr auto n = folly::constexpr_exp(4097u); // unsigned
@@ -991,7 +1002,7 @@ TEST_F(ConstexprMathTest, constexpr_exp_floating) {
   {
     constexpr auto a = folly::constexpr_exp(1.);
     EXPECT_DOUBLE_EQ(std::exp(1.), a);
-    EXPECT_DOUBLE_EQ(folly::numbers::e, a);
+    EXPECT_DOUBLE_EQ(std::numbers::e, a);
   }
   {
     constexpr auto a = folly::constexpr_exp(3.3);
@@ -1037,7 +1048,7 @@ TEST_F(ConstexprMathTest, constexpr_log) {
     EXPECT_DOUBLE_EQ(0., a);
   }
   {
-    constexpr auto a = folly::constexpr_log(folly::numbers::e);
+    constexpr auto a = folly::constexpr_log(std::numbers::e);
     EXPECT_DOUBLE_EQ(1., a);
   }
   {
@@ -1483,7 +1494,7 @@ constexpr auto kUInt8Max = std::numeric_limits<uint8_t>::max();
 TEST_F(ConstexprMathTest, constexpr_add_overflow_clamped) {
   for (int a = kInt8Min; a <= kInt8Max; a++) {
     for (int b = kInt8Min; b <= kInt8Max; b++) {
-      int c = folly::constexpr_clamp(a + b, int(kInt8Min), int(kInt8Max));
+      int c = std::clamp(a + b, int(kInt8Min), int(kInt8Max));
       int8_t a1 = a;
       int8_t b1 = b;
       int8_t c1 = folly::constexpr_add_overflow_clamped(a1, b1);
@@ -1495,7 +1506,7 @@ TEST_F(ConstexprMathTest, constexpr_add_overflow_clamped) {
 
   for (int a = 0; a <= kUInt8Max; a++) {
     for (int b = 0; b <= kUInt8Max; b++) {
-      int c = folly::constexpr_clamp(a + b, 0, int(kUInt8Max));
+      int c = std::clamp(a + b, 0, int(kUInt8Max));
       uint8_t a1 = a;
       uint8_t b1 = b;
       uint8_t c1 = folly::constexpr_add_overflow_clamped(a1, b1);
@@ -1529,7 +1540,7 @@ TEST_F(ConstexprMathTest, constexpr_add_overflow_clamped) {
 TEST_F(ConstexprMathTest, constexpr_sub_overflow_clamped) {
   for (int a = kInt8Min; a <= kInt8Max; a++) {
     for (int b = kInt8Min; b <= kInt8Max; b++) {
-      int c = folly::constexpr_clamp(a - b, int(kInt8Min), int(kInt8Max));
+      int c = std::clamp(a - b, int(kInt8Min), int(kInt8Max));
       int8_t a1 = a;
       int8_t b1 = b;
       int8_t c1 = folly::constexpr_sub_overflow_clamped(a1, b1);
@@ -1541,7 +1552,7 @@ TEST_F(ConstexprMathTest, constexpr_sub_overflow_clamped) {
 
   for (int a = 0; a <= kUInt8Max; a++) {
     for (int b = 0; b <= kUInt8Max; b++) {
-      int c = folly::constexpr_clamp(a - b, 0, int(kUInt8Max));
+      int c = std::clamp(a - b, 0, int(kUInt8Max));
       uint8_t a1 = a;
       uint8_t b1 = b;
       uint8_t c1 = folly::constexpr_sub_overflow_clamped(a1, b1);
