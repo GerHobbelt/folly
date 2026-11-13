@@ -78,6 +78,7 @@ fb_dirsync_cpp_unittest(
         "//folly/portability:gflags",
         "//folly/portability:gtest",
         "//folly/test:deterministic_schedule",
+        "//xplat/folly/synchronization/detail:atomic_utils",
     ],
 )
 
@@ -86,6 +87,17 @@ fb_dirsync_cpp_binary(
     srcs = ["AtomicSharedPtrPerformance.cpp"],
     deps = [
         "//folly/concurrency:atomic_shared_ptr",
+    ],
+)
+
+fb_dirsync_cpp_benchmark(
+    name = "atomic_shared_ptr_bench",
+    srcs = ["AtomicSharedPtrBench.cpp"],
+    deps = [
+        "//folly:benchmark",
+        "//folly/concurrency:atomic_shared_ptr",
+        "//folly/init:init",
+        "//folly/synchronization/test:barrier",
     ],
 )
 
