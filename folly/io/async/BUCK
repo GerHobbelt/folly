@@ -911,6 +911,7 @@ fb_dirsync_cpp_library(
     use_raw_headers = True,
     deps = [
         "//folly:conv",
+        "//folly:scope_guard",
         "//folly:string",
         "//folly/lang:align",
         "//folly/portability:sys_mman",
@@ -938,15 +939,14 @@ fb_dirsync_cpp_library(
     deps = [
         "//folly:conv",
         "//folly:string",
-        "//folly/lang:align",
         "//folly/portability:sys_mman",
     ],
     exported_deps = [
         ":delayed_destruction",
         ":liburing",
-        "//folly/concurrency/memory:tl_ref_count",
         "//folly/container:intrusive_list",
         "//folly/io:iobuf",
+        "//folly/lang:align",
     ],
 )
 

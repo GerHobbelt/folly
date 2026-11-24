@@ -210,6 +210,20 @@ TEST(AtomicSharedPtr, counted) {
   EXPECT_EQ(1, d_count);
 }
 
+TEST(AtomicSharedPtr, CountedFactoryForwardsArguments) {
+  struct Value {
+    Value(int& reference, std::unique_ptr<int> owned)
+        : reference(&reference), owned(std::move(owned)) {}
+    int* reference;
+    std::unique_ptr<int> owned;
+  };
+  int reference = 7;
+  auto ptr = counted_ptr_internals<>::make_ptr<Value>(
+      reference, std::make_unique<int>(11));
+  EXPECT_EQ(ptr->reference, &reference);
+  EXPECT_EQ(*ptr->owned, 11);
+}
+
 TEST(AtomicSharedPtr, counted2) {
   auto foo = make_counted<std::atomic, bool>();
   atomic_shared_ptr<bool, std::atomic, counted_ptr_internals<std::atomic>>
@@ -303,7 +317,8 @@ TEST(AtomicSharedPtr, AliasingWithNullptrConstructorTest) {
 TEST(AtomicSharedPtr, MaxPtrs) {
   shared_ptr<long> p(new long);
   constexpr size_t max_atomic_shared_ptrs = 262144;
-  atomic_shared_ptr<long> ptrs[max_atomic_shared_ptrs];
+  auto ptrs =
+      std::make_unique<atomic_shared_ptr<long>[]>(max_atomic_shared_ptrs);
   for (size_t i = 0; i < max_atomic_shared_ptrs - 1; i++) {
     ptrs[i].store(p);
   }
