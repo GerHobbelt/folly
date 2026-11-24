@@ -127,6 +127,7 @@ fb_dirsync_cpp_library(
     ],
     use_raw_headers = True,
     deps = [
+        "fbsource//third-party/fmt:fmt",
         ":file_util",
         ":map_util",
         ":overload",
@@ -993,7 +994,6 @@ fb_dirsync_cpp_library(
         "fbsource//third-party/fmt:fmt",
         ":cpp_attributes",
         "//folly/lang:exception",
-        "//folly/portability:fmt_compile",
     ],
 )
 

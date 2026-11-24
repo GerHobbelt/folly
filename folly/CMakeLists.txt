@@ -91,6 +91,7 @@ folly_add_library(
     Benchmark.h
     detail/BenchmarkAdaptive.h
   DEPS
+    fmt::fmt
     folly_detail_perf_scoped
     folly_file_util
     folly_json_dynamic
@@ -541,7 +542,6 @@ if (FOLLY_HAVE_OPENSSL)
       fmt::fmt
       folly_cpp_attributes
       folly_lang_exception
-      folly_portability_fmt_compile
   )
 else ()
   folly_exclude_headers(FmtUtility.h)
