@@ -16,18 +16,30 @@
 
 #pragma once
 
-#include <folly/Portability.h>
+#include <chrono>
+
+#include <folly/io/async/TimeoutManager.h>
+#include <folly/portability/GMock.h>
 
 namespace folly {
+namespace test {
 
-//  StaticConst
-//
-//  A template for defining ODR-usable constexpr instances. Safe from ODR
-//  violations and initialization-order problems.
+class MockTimeoutManager : public folly::TimeoutManager {
+ public:
+  MOCK_METHOD(
+      void,
+      attachTimeoutManager,
+      (folly::AsyncTimeout*, folly::TimeoutManager::InternalEnum));
 
-template <typename T>
-struct StaticConst {
-  static constexpr T value{};
+  MOCK_METHOD(void, detachTimeoutManager, (folly::AsyncTimeout*));
+
+  MOCK_METHOD(
+      bool, scheduleTimeout, (folly::AsyncTimeout*, std::chrono::milliseconds));
+
+  MOCK_METHOD(void, cancelTimeout, (folly::AsyncTimeout*));
+
+  MOCK_METHOD(void, bumpHandlingTime, ());
+  MOCK_METHOD(bool, isInTimeoutManagerThread, ());
 };
-
+} // namespace test
 } // namespace folly
