@@ -40,14 +40,14 @@
 #include <folly/io/async/test/MockAsyncSocketObserver.h>
 #include <folly/io/async/test/TFOUtil.h>
 #include <folly/io/async/test/Util.h>
-#include <folly/net/test/MockNetOpsDispatcher.h>
-#include <folly/net/test/MockTcpInfoDispatcher.h>
+#include <folly/net/testing/MockNetOpsDispatcher.h>
+#include <folly/net/testing/MockTcpInfoDispatcher.h>
 #include <folly/portability/GMock.h>
 #include <folly/portability/GTest.h>
 #include <folly/portability/Sockets.h>
 #include <folly/portability/Unistd.h>
 #include <folly/synchronization/Baton.h>
-#include <folly/test/SocketAddressTestHelper.h>
+#include <folly/testing/SocketAddressTestHelper.h>
 #include <folly/testing/TestUtil.h>
 
 using std::min;

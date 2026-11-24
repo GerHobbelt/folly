@@ -635,11 +635,6 @@ folly_add_library(
 )
 
 folly_add_library(
-  NAME json_mock_util
-  EXPORTED_DEPS folly_json_json_mock_util
-)
-
-folly_add_library(
   NAME json_patch
   HEADERS json_patch.h
   EXPORTED_DEPS folly_json_json_patch
@@ -1266,13 +1261,6 @@ folly_add_library(
   NAME synchronized_ptr
   HEADERS SynchronizedPtr.h
   EXPORTED_DEPS folly_synchronized
-)
-
-folly_add_library(
-  NAME test_socket_address_test_helper
-  SRCS test/SocketAddressTestHelper.cpp
-  HEADERS test/SocketAddressTestHelper.h
-  DEPS folly_net_tcpinfo_dispatcher
 )
 
 folly_add_library(

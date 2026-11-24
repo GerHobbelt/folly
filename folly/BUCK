@@ -599,17 +599,6 @@ fb_dirsync_cpp_library(
 )
 
 fb_dirsync_cpp_library(
-    name = "json_mock_util",
-    exported_headers = {
-        "test/JsonMockUtil.h": "test/JsonMockUtil.h",
-    },
-    platforms = (CXX, ANDROID, APPLE, WINDOWS, FBCODE),
-    exported_deps = [
-        "//folly/json:json_mock_util",
-    ],
-)
-
-fb_dirsync_cpp_library(
     name = "comparison_operator_test_util",
     exported_headers = {
         "test/ComparisonOperatorTestUtil.h": "test/ComparisonOperatorTestUtil.h",
@@ -1277,22 +1266,6 @@ fb_dirsync_cpp_library(
     ],
 )
 
-fb_dirsync_cpp_library(
-    name = "test_socket_address_test_helper",
-    srcs = [
-        "test/SocketAddressTestHelper.cpp",
-    ],
-    headers = [
-        "test/SocketAddressTestHelper.h",
-    ],
-    use_raw_headers = True,
-    xplat_impl = folly_xplat_library,
-    deps = [
-        "fbsource//xplat/folly/portability:sockets",
-        "//folly/net:tcpinfo_dispatcher",
-    ],
-)
-
 # Folly test targets
 non_fbcode_target(
     _kind = fb_xplat_cxx_library,
@@ -1307,8 +1280,8 @@ non_fbcode_target(
     visibility = ["PUBLIC"],
     deps = [
         ":memory",
-        "//xplat/folly/container/test:f14_test_util",
-        "//xplat/folly/container/test:tracking_types",
+        "//xplat/folly/container/testing:f14_test_util",
+        "//xplat/folly/container/testing:tracking_types",
         "//xplat/folly/synchronization/test:flat_combining_examples",
         "//xplat/folly/synchronization/test:flat_combining_test_helpers",
         "//xplat/folly/tracing/test:static_tracepoint_test_module",
