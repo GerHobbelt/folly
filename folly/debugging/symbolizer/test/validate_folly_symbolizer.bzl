@@ -107,20 +107,20 @@ def customized_unittest(available_dwarf_versions = [], avilable_split_dwarf_keys
                                 + "_dwarf{}".format(dwarf_size)
                                 + ("" if split_dwarf_option == "none" else "_" + split_dwarf_option)
                                 + ("_aaranges" if use_aaranges else "_noaaranges"),  # @manual
-                                "//folly:demangle",
-                                "//folly:range",
-                                "//folly:scope_guard",
-                                "//folly:string",
-                                "//folly/debugging/symbolizer:elf_cache",
-                                "//folly/debugging/symbolizer:symbolized_frame",
-                                "//folly/debugging/symbolizer:symbolizer",
-                                "//folly/debugging/symbolizer/detail:debug",
-                                "//folly/lang:cast",
-                                "//folly/portability:filesystem",
-                                "//folly/portability:gtest",
-                                "//folly/portability:unistd",
-                                "//folly/synchronization:baton",
-                                "//folly/test:test_utils",
+                                "fbsource//xplat/folly:demangle",
+                                "fbsource//xplat/folly:range",
+                                "fbsource//xplat/folly:scope_guard",
+                                "fbsource//xplat/folly:string",
+                                "fbsource//xplat/folly/debugging/symbolizer:elf_cache",
+                                "fbsource//xplat/folly/debugging/symbolizer:symbolized_frame",
+                                "fbsource//xplat/folly/debugging/symbolizer:symbolizer",
+                                "fbsource//xplat/folly/debugging/symbolizer/detail:debug",
+                                "fbsource//xplat/folly/lang:cast",
+                                "fbsource//xplat/folly/portability:filesystem",
+                                "fbsource//xplat/folly/portability:gtest",
+                                "fbsource//xplat/folly/portability:unistd",
+                                "fbsource//xplat/folly/synchronization:baton",
+                                "fbsource//xplat/folly/test:test_utils",
                                 "fbsource//third-party/glog:glog",
                             ],
                         )
@@ -152,17 +152,17 @@ def validate_symbolizer_dwp(name, binary, mode = "fbcode//mode/opt", modifiers =
         if "fbcode//mode/opt" in drop_modes:
             ci_labels.append(ci.remove(ci.linux(ci.opt())))
         ci_labels.append(ci.remove(*[ci.linux(ci.mode(m)) for m in drop_modes]))
-        # The binary is further pinned to its validation mode by an opt-only
-        # constraint, so the remaining default schedules can only record
-        # omit noise; drop those too.
-        ci_labels.append(
-            ci.remove(
-                ci.linux(ci.dev()),
-                ci.linux(ci.mode("fbcode//mode/dev-nosan")),
-                ci.linux(ci.mode("fbcode//mode/dev-tsan")),
-                ci.linux(ci.mode("fbcode//mode/libcxx")),
-            )
+    # The binary is pinned to its validation mode by an opt-only constraint,
+    # so the remaining default schedules can only record omit noise; drop
+    # those too.
+    ci_labels.append(
+        ci.remove(
+            ci.linux(ci.dev()),
+            ci.linux(ci.mode("fbcode//mode/dev-nosan")),
+            ci.linux(ci.mode("fbcode//mode/dev-tsan")),
+            ci.linux(ci.mode("fbcode//mode/libcxx")),
         )
+    )
     fb_dirsync_rule(
         name = name,
         fbcode_rule = custom_unittest,
