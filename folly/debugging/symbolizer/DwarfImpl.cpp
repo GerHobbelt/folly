@@ -24,7 +24,6 @@
 #include <folly/ScopeGuard.h>
 #include <folly/debugging/symbolizer/DwarfUtil.h>
 #include <folly/debugging/symbolizer/detail/DwarfConstants.h>
-#include <folly/lang/SafeAssert.h>
 #include <folly/portability/Config.h>
 
 #if FOLLY_HAVE_DWARF && FOLLY_HAVE_ELF
@@ -35,12 +34,10 @@ namespace symbolizer {
 namespace {
 
 template <typename Size = size_t>
-DwarfParseResult<Size> incrementDieOffset(uint32_t offset) {
-  if constexpr (sizeof(Size) <= sizeof(uint32_t)) {
-    if (offset >= std::numeric_limits<Size>::max()) {
-      return makeUnexpected(
-          DwarfParseError{DwarfParseErrorCode::integer_overflow, offset});
-    }
+DwarfParseResult<Size> incrementDieOffset(uint64_t offset) {
+  if (offset >= std::numeric_limits<Size>::max()) {
+    return makeUnexpected(
+        DwarfParseError{DwarfParseErrorCode::integer_overflow, offset});
   }
   return static_cast<Size>(offset) + 1;
 }
@@ -83,7 +80,6 @@ bool DwarfImpl::findLocation(
   // Partial compilation unit (DW_TAG_partial_unit) is not supported.
   if (die.abbr.tag != DW_TAG_compile_unit &&
       die.abbr.tag != DW_TAG_skeleton_unit) {
-    FOLLY_SAFE_DFATAL("Unsupported die.abbr.tag: ", die.abbr.tag);
     return false;
   }
 

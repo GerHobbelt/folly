@@ -120,6 +120,7 @@ folly_add_library(
   DEPS
     fmt::fmt
     folly_lang_align
+    folly_lang_exception
     folly_portability_sched
     folly_portability_windows
     folly_system_arch_x86
@@ -932,6 +933,12 @@ folly_add_library(
     folly_traits
     folly_utility
 )
+if (MSVC)
+  target_compile_options(
+    folly_optional
+    INTERFACE /wd4018
+  )
+endif ()
 
 folly_add_library(
   NAME overload
@@ -1003,6 +1010,7 @@ folly_add_library(
   EXPORTED_DEPS
     folly_concurrency_cache_locality
     folly_lang_bits
+    folly_lang_new
 )
 
 folly_add_library(
@@ -1128,6 +1136,12 @@ folly_add_library(
     folly_synchronization_baton
     folly_synchronized
 )
+if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  target_compile_options(
+    folly_singleton_obj
+    PRIVATE -Wno-invalid-noreturn
+  )
+endif ()
 
 folly_add_library(
   NAME singleton_thread_local

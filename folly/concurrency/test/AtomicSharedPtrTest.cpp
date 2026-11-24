@@ -19,10 +19,13 @@
 #include <array>
 #include <atomic>
 #include <barrier>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include <folly/Portability.h>
+#include <folly/Traits.h>
 #include <folly/concurrency/test/AtomicSharedPtrCounted.h>
 #include <folly/portability/Config.h>
 #include <folly/portability/GFlags.h>
@@ -67,6 +70,59 @@ TEST(AtomicSharedPtr, exchange) {
   auto b = fooptr.exchange(make_shared<int>());
   EXPECT_EQ(*b, 1);
 }
+
+#if FOLLY_HAS_ATOMIC_SHARED_PTR_HOOKED
+namespace {
+template <typename T>
+class mutex_atomic {
+ public:
+  bool is_lock_free() const noexcept { return false; }
+
+  T load(std::memory_order) const {
+    std::lock_guard lock(mutex_);
+    return value_;
+  }
+  void store(T value, std::memory_order = std::memory_order_seq_cst) {
+    std::lock_guard lock(mutex_);
+    value_ = value;
+  }
+  T exchange(T value, std::memory_order) {
+    std::lock_guard lock(mutex_);
+    const auto old = value_;
+    value_ = value;
+    return old;
+  }
+  bool compare_exchange_weak(
+      T& expected, T desired, std::memory_order, std::memory_order) {
+    std::lock_guard lock(mutex_);
+    if (std::memcmp(&value_, &expected, sizeof(T)) != 0) {
+      expected = value_;
+      return false;
+    }
+    value_ = desired;
+    return true;
+  }
+  bool compare_exchange_weak(T& expected, T desired, std::memory_order order) {
+    return compare_exchange_weak(
+        expected, desired, order, folly::memory_order_load(order));
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  T value_{};
+};
+} // namespace
+
+TEST(AtomicSharedPtr, IsLockFreeWithMutexAtomic) {
+  atomic_shared_ptr<int, mutex_atomic> ptr(std::make_shared<int>(7));
+  EXPECT_FALSE(ptr.is_lock_free());
+  EXPECT_EQ(*ptr.load(), 7);
+  ptr.store(std::make_shared<int>(11));
+  auto old = ptr.exchange({});
+  EXPECT_EQ(*old, 11);
+  EXPECT_EQ(ptr.load().get(), nullptr);
+}
+#endif
 
 TEST(AtomicSharedPtr, PointerBlockVarieties) {
   // Allocation and deleter choices preserve shared-pointer CAS identity.
@@ -229,6 +285,47 @@ TEST(AtomicSharedPtr, counted2) {
       fooptr(foo);
   fooptr.store(foo);
   fooptr.load();
+}
+
+TEST(AtomicSharedPtr, CountedAliasingLifetime) {
+  c_count = 0;
+  d_count = 0;
+  using Ptr = counted_ptr<int>;
+  using AtomicPtr =
+      atomic_shared_ptr<int, std::atomic, counted_ptr_internals<>>;
+  int value = 7;
+  auto owner = make_counted<std::atomic, foo>();
+  Ptr alias(owner, &value);
+  owner.reset();
+  AtomicPtr ptr(std::move(alias));
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  EXPECT_EQ(alias.get(), nullptr);
+  // NOLINTNEXTLINE(bugprone-use-after-move)
+  EXPECT_EQ(alias.use_count(), 0);
+  auto loaded = ptr.load();
+  EXPECT_EQ(loaded.get(), &value);
+  EXPECT_EQ(*loaded, 7);
+  ptr.store({});
+  EXPECT_EQ(d_count, 0);
+  loaded.reset();
+  EXPECT_EQ(d_count, 1);
+
+  ptr.store(Ptr(make_counted<std::atomic, foo>(), nullptr));
+  loaded = ptr.load();
+  EXPECT_EQ(loaded.get(), nullptr);
+  EXPECT_GT(loaded.use_count(), 0);
+  ptr.store({});
+  EXPECT_EQ(d_count, 1);
+  loaded.reset();
+  EXPECT_EQ(d_count, 2);
+
+  ptr.store(Ptr(Ptr{}, &value));
+  loaded = ptr.exchange({});
+  EXPECT_EQ(loaded.get(), &value);
+  EXPECT_EQ(loaded.use_count(), 0);
+  loaded.reset();
+  EXPECT_EQ(c_count, 2);
+  EXPECT_EQ(d_count, 2);
 }
 
 #endif
@@ -554,37 +651,44 @@ TEST(AtomicSharedPtr, InjectedAtomicObservesAllLoads) {
 }
 
 TEST(AtomicSharedPtr, DeterministicSharedPtrAliases) {
-  DSched sched(DSched::uniform(FLAGS_seed));
-  auto owner = std::make_shared<std::pair<int, int>>(7, 11);
-  int value = 13;
-  const std::array values{
-      std::shared_ptr<int>(owner, &owner->first),
-      std::shared_ptr<int>(owner, &owner->second),
-      std::shared_ptr<int>(owner, nullptr),
-      std::shared_ptr<int>(std::shared_ptr<int>{}, &value),
-      std::shared_ptr<int>{},
+  auto check = []<typename Internals>(tag_t<Internals>) {
+    DSched sched(DSched::uniform(FLAGS_seed));
+    using Ptr = typename Internals::template CountedPtr<int>;
+    auto owner = Internals::template make_ptr<std::pair<int, int>>(7, 11);
+    int value = 13;
+    const std::array values{
+        Ptr(owner, &owner->first),
+        Ptr(owner, &owner->second),
+        Ptr(owner, nullptr),
+        Ptr(Ptr{}, &value),
+        Ptr{},
+    };
+    atomic_shared_ptr<int, DeterministicAtomic, Internals> ptr(values[0]);
+    std::vector<std::thread> threads;
+    threads.reserve(4);
+    for (unsigned tid = 0; tid < 4; ++tid) {
+      threads.emplace_back(DSched::thread([&, tid] {
+        for (unsigned i = 0; i < 100; ++i) {
+          auto loaded = ptr.load();
+          if (loaded.get()) {
+            EXPECT_TRUE(*loaded == 7 || *loaded == 11 || *loaded == 13);
+          }
+          if (loaded.get() == &value) {
+            EXPECT_EQ(loaded.use_count(), 0);
+          }
+          ptr.compare_exchange_strong(
+              loaded, values[(i + tid) % values.size()]);
+        }
+      }));
+    }
+    for (auto& thread : threads) {
+      DSched::join(thread);
+    }
+    ptr.store({});
+    EXPECT_EQ(owner.use_count(), 4);
   };
-  atomic_shared_ptr<int, DeterministicAtomic> ptr(values[0]);
-  std::vector<std::thread> threads;
-  for (unsigned tid = 0; tid < 4; ++tid) {
-    threads.emplace_back(DSched::thread([&, tid] {
-      for (unsigned i = 0; i < 100; ++i) {
-        auto loaded = ptr.load();
-        if (loaded.get()) {
-          EXPECT_TRUE(*loaded == 7 || *loaded == 11 || *loaded == 13);
-        }
-        if (loaded.get() == &value) {
-          EXPECT_EQ(loaded.use_count(), 0);
-        }
-        ptr.compare_exchange_strong(loaded, values[(i + tid) % values.size()]);
-      }
-    }));
-  }
-  for (auto& thread : threads) {
-    DSched::join(thread);
-  }
-  ptr.store({});
-  EXPECT_EQ(owner.use_count(), 4);
+  check(tag_t<folly::detail::shared_ptr_internals>{});
+  check(tag_t<counted_ptr_internals<DeterministicAtomic>>{});
 }
 
 #endif

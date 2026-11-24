@@ -19,6 +19,7 @@
 #include <array>
 #include <limits>
 #include <type_traits>
+#include <utility>
 
 #include <folly/Optional.h>
 #include <folly/Range.h>
@@ -45,87 +46,6 @@ std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name) {
   }
 #endif
   return elf->getSectionBody(*elfSection);
-}
-
-// Read (bitwise) an unsigned number of N bytes (N in 1, 2, 3, 4).
-template <size_t N>
-uint64_t readU64(std::span<const uint8_t>& bytes) {
-  static_assert(N >= 1 && N <= sizeof(uint64_t), "unsupported width");
-  FOLLY_SAFE_CHECK(bytes.size() >= N, "underflow");
-  uint64_t x = 0;
-  memcpy(&x, bytes.data(), N);
-  bytes = bytes.subspan(N);
-  return x;
-}
-
-// Read ULEB (unsigned) varint value; algorithm from the DWARF spec
-uint64_t readULEB(
-    std::span<const uint8_t>& bytes, uint8_t& shift, uint8_t& val) {
-  uint64_t r = 0;
-  shift = 0;
-  // A 64-bit ULEB needs at most 10 bytes. More continuation bytes mean
-  // malformed input, and shifting by 70 or more would be undefined.
-  for (int i = 0; i < 10; ++i) {
-    val = read<uint8_t>(bytes);
-    r |= ((uint64_t)(val & 0x7f) << shift);
-    shift = static_cast<uint8_t>(shift + 7);
-    if (!(val & 0x80)) {
-      return r;
-    }
-  }
-  FOLLY_SAFE_CHECK(false, "ULEB overflow");
-  return 0;
-}
-
-uint64_t readULEB(std::span<const uint8_t>& bytes) {
-  uint8_t shift;
-  uint8_t val;
-  return readULEB(bytes, shift, val);
-}
-
-// Read SLEB (signed) varint value; algorithm from the DWARF spec
-int64_t readSLEB(std::span<const uint8_t>& bytes) {
-  uint8_t shift;
-  uint8_t val;
-  uint64_t r = readULEB(bytes, shift, val);
-
-  if (shift < 64 && (val & 0x40)) {
-    r |= -(1ULL << shift); // sign extend
-  }
-
-  return r;
-}
-
-// Read a value of "section offset" type, which may be 4 or 8 bytes
-uint64_t readOffset(std::span<const uint8_t>& bytes, bool is64Bit) {
-  return is64Bit ? read<uint64_t>(bytes) : read<uint32_t>(bytes);
-}
-
-// Read "len" bytes
-std::span<const uint8_t> readBytes(
-    std::span<const uint8_t>& bytes, uint64_t len) {
-  FOLLY_SAFE_CHECK(len <= bytes.size(), "invalid byte length");
-  auto ret = bytes.first(len);
-  bytes = bytes.subspan(len);
-  return ret;
-}
-
-// Read a null-terminated string
-folly::StringPiece readNullTerminated(std::span<const uint8_t>& bytes) {
-  const auto* p =
-      static_cast<const uint8_t*>(memchr(bytes.data(), 0, bytes.size()));
-  FOLLY_SAFE_CHECK(p, "invalid null-terminated string");
-  folly::StringPiece ret(
-      reinterpret_cast<const char*>(bytes.data()), p - bytes.data());
-  bytes = bytes.subspan(p - bytes.data() + 1);
-  return ret;
-}
-
-folly::StringPiece getStringFromStringSection(
-    std::span<const uint8_t> bytes, uint64_t offset) {
-  FOLLY_SAFE_CHECK(offset < bytes.size(), "invalid string offset");
-  bytes = bytes.subspan(offset);
-  return readNullTerminated(bytes);
 }
 
 DwarfParseResult<folly::Optional<AttributeSpec>> readAttributeSpec(
@@ -261,7 +181,7 @@ DwarfParseResult<DIEAbbreviation> getAbbreviation(
 }
 
 template <typename T>
-DwarfParseResult<T> parseError(DwarfParseErrorCode code, size_t offset) {
+DwarfParseResult<T> parseError(DwarfParseErrorCode code, uint64_t offset) {
   return makeUnexpected(DwarfParseError{code, offset});
 }
 
@@ -286,10 +206,6 @@ DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
   if (offset > debugInfo.size()) {
     return parseError<CompilationUnitHeader>(
         DwarfParseErrorCode::invalid_offset, offset);
-  }
-  if (offset > std::numeric_limits<uint32_t>::max()) {
-    return parseError<CompilationUnitHeader>(
-        DwarfParseErrorCode::integer_overflow, offset);
   }
 
   DwarfCursor lengthCursor(debugInfo.subspan(offset), offset);
@@ -318,8 +234,7 @@ DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
         DwarfParseErrorCode::truncated, lengthCursor.offset());
   }
   const auto unitSize = lengthFieldSize + static_cast<size_t>(unitLength);
-  if (unitSize > std::numeric_limits<uint32_t>::max() ||
-      offset > std::numeric_limits<uint32_t>::max() - unitSize) {
+  if (!std::in_range<uint32_t>(unitSize)) {
     return parseError<CompilationUnitHeader>(
         DwarfParseErrorCode::integer_overflow, offset);
   }
@@ -353,7 +268,7 @@ DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
     }
     header.unitType = *unitType;
     if (!isSupportedCompilationUnitType(header.unitType)) {
-      header.firstDie = static_cast<uint32_t>(cursor.offset());
+      header.firstDie = cursor.offset();
       return header;
     }
 
@@ -401,7 +316,7 @@ DwarfParseResult<CompilationUnitHeader> parseCompilationUnitHeader(
     header.addrSize = *addrSize;
   }
 
-  header.firstDie = static_cast<uint32_t>(cursor.offset());
+  header.firstDie = cursor.offset();
   return header;
 }
 
@@ -591,7 +506,7 @@ DwarfParseResult<bool> parseCompilationUnitMetadata(
     return makeUnexpected(header.error());
   }
 
-  cu.offset = static_cast<uint32_t>(offset);
+  cu.offset = offset;
   cu.is64Bit = header->is64Bit;
   cu.strOffsetsIs64Bit = header->is64Bit;
   cu.size = header->size;
@@ -698,6 +613,21 @@ DwarfParseResult<bool> parseCompilationUnitMetadata(
 }
 
 } // namespace
+
+bool parseDwpCompilationUnit(CompilationUnit& cu, uint64_t dwoId) {
+  const uint64_t infoSize = cu.debugSections.debugInfo.size();
+  for (uint64_t offset = cu.offset; offset < infoSize;
+       offset += uint64_t{1} << 32) {
+    CompilationUnit candidate = cu;
+    auto result =
+        parseCompilationUnitMetadata(candidate, folly::to_narrow(offset), true);
+    if (result.hasValue() && *result && candidate.dwoId == dwoId) {
+      cu = candidate;
+      return true;
+    }
+  }
+  return false;
+}
 
 CompilationUnits getCompilationUnits(
     ElfCacheBase* elfCache,
@@ -811,12 +741,8 @@ CompilationUnits getCompilationUnits(
         splitCU.debugSections.debugCuIndex,
         *cu.mainCompilationUnit.dwoId,
         splitCU);
-    if (indexResult.hasError() || !*indexResult) {
-      return cu;
-    }
-    auto splitResult =
-        parseCompilationUnitMetadata(splitCU, splitCU.offset, true);
-    if (splitResult.hasError() || !*splitResult) {
+    if (indexResult.hasError() || !*indexResult ||
+        !parseDwpCompilationUnit(splitCU, *cu.mainCompilationUnit.dwoId)) {
       return cu;
     }
     // 3.1.3 Split Full Compilation Unit Entries
@@ -1263,19 +1189,13 @@ DwarfParseResult<Die> getDieAtOffset(
         DwarfParseError{
             DwarfParseErrorCode::invalid_offset, toErrorOffset(offset)});
   }
-  if (offset > std::numeric_limits<uint32_t>::max()) {
-    return makeUnexpected(
-        DwarfParseError{
-            DwarfParseErrorCode::integer_overflow,
-            static_cast<size_t>(offset)});
-  }
 
   Die die;
   DwarfCursor cursor(
       debugInfo.subspan(
           static_cast<size_t>(offset), static_cast<size_t>(unitEnd - offset)),
       static_cast<size_t>(offset));
-  die.offset = static_cast<uint32_t>(offset);
+  die.offset = offset;
   die.is64Bit = cu.is64Bit;
   auto code = cursor.readULEB();
   if (code.hasError()) {
