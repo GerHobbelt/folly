@@ -37,6 +37,11 @@ namespace folly {
 namespace symbolizer {
 
 std::span<const uint8_t> getElfSection(const ElfFile* elf, const char* name) {
+  // Tolerate null so Dwarf can be constructed without a file; callers check
+  // for missing sections (and findAddress checks for a null elf).
+  if (elf == nullptr) {
+    return {};
+  }
   const ElfShdr* elfSection = elf->getSectionByName(name);
   if (!elfSection) {
     return {};
@@ -495,7 +500,12 @@ void setDwpStrOffsetsBase(CompilationUnit& cu) {
           *initialLength == std::numeric_limits<uint32_t>::max();
     }
   }
-  cu.strOffsetsBase = contribution + (cu.strOffsetsIs64Bit ? 16 : 8);
+  const uint64_t headerSize = cu.strOffsetsIs64Bit ? 16 : 8;
+  uint64_t base;
+  if (!folly::checked_add(&base, contribution, headerSize)) {
+    base = std::numeric_limits<uint64_t>::max();
+  }
+  cu.strOffsetsBase = base;
 }
 
 namespace {
